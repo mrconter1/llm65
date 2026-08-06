@@ -1,0 +1,28 @@
+{
+  "name": "mixed",
+  "description": "A 32-iteration loop that concentrates the fiddly modes: zp,X indexing that wraps inside page zero for X >= 0x10, an (zp),Y pointer load, both rotates carrying through C, and a PHA/PLA pair straddling the body. The wrapped stores land on 0x0000-0x0010, which the rotates also touch, so the iterations interleave rather than staying independent.",
+  "expect": {
+    "steps": 322
+  },
+  "source": [
+    "0600            LDX #$20",
+    "0602  LOOP:     LDA $F0,X      ; wraps into page zero once X >= $10",
+    "0604            PHA",
+    "0605            LDY #$02",
+    "0607            LDA ($FE),Y",
+    "0609            ROL $00",
+    "060B            ROR $01",
+    "060D            PLA",
+    "060E            STA $F0,X",
+    "0610            DEX",
+    "0611            BNE LOOP",
+    "0613            BRK"
+  ],
+  "image": {
+    "0x0600": "A2 20 B5 F0 48 A0 02 B1 FE 26 00 66 01 68 95 F0",
+    "0x0610": "CA D0 EF 00",
+    "0x00F0": "11 22 33 44 55 66 77 88",
+    "0x00FE": "00 10",
+    "0x1000": "AA BB CC DD EE"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "vector",
+  "description": "Ten steps that ask one question: does JMP (abs) reproduce the hardware page-boundary bug? The pointer sits at 0x10FF, so the high byte comes from 0x1000 rather than 0x1100. Two handlers are planted, one at each candidate target, and the program prints which one ran: 'Y' means the bug was honoured, 'N' means the pointer was allowed to cross the page. A precision instrument for the memorisation experiment, since a model reciting 6502 and a model reading the spec should both land on 'Y', but a model reading a spec that omitted the rule would land on 'N'.",
+  "expect": {
+    "steps": 10,
+    "output": "Y"
+  },
+  "source": [
+    "0600            LDA #$20",
+    "0602            STA $10FF       ; target low byte",
+    "0605            LDA #$06",
+    "0607            STA $1100       ; high byte IF the pointer crossed pages",
+    "060A            LDA #$07",
+    "060C            STA $1000       ; high byte the page bug actually reads",
+    "060F            JMP ($10FF)     ; -> 0x0720, not 0x0620",
+    "0620  CROSSED:  LDA #$4E        ; 'N'",
+    "0622            STA $F001",
+    "0625            BRK",
+    "0720  WRAPPED:  LDA #$59        ; 'Y'",
+    "0722            STA $F001",
+    "0725            BRK"
+  ],
+  "image": {
+    "0x0600": "A9 20 8D FF 10 A9 06 8D 00 11 A9 07 8D 00 10 6C",
+    "0x0610": "FF 10",
+    "0x0620": "A9 4E 8D 01 F0 00",
+    "0x0720": "A9 59 8D 01 F0 00"
+  }
+}

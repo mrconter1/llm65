@@ -1,0 +1,44 @@
+{
+  "name": "dispatch",
+  "description": "A fetch-decode-execute interpreter running on the machine. Guest opcodes live at 0x1000, a jump table at 0x0700, and dispatch uses the RTS trick: push handler-minus-one high byte first, then low, and RTS 'returns' into the handler, whose own RTS unwinds the JSR back to the fetch loop. There is no JMP (abs) path for an indexed table without (zp,X), so this is the idiom real 6502 code uses. Dense in exactly what tends to break: indexed loads, stack discipline, and the RTS plus-one convention.",
+  "expect": {
+    "steps": 53,
+    "output": "HI!"
+  },
+  "source": [
+    "0600            LDY #$00",
+    "0602  L1:       LDA $1000,Y    ; fetch guest opcode",
+    "0605            CMP #$FF       ; end marker",
+    "0607            BEQ DONE",
+    "0609            JSR DISPATCH",
+    "060C            INY",
+    "060D            JMP L1",
+    "0610  DONE:     BRK",
+    "0612  DISPATCH: ASL A          ; opcode * 2 = table index",
+    "0613            TAX",
+    "0614            LDA $0701,X    ; handler-1, high byte",
+    "0617            PHA",
+    "0618            LDA $0700,X    ; handler-1, low byte",
+    "061B            PHA",
+    "061C            RTS            ; -> handler",
+    "0620  H0:       LDA #$48       ; 'H'",
+    "0622            STA $F001",
+    "0625            RTS",
+    "0628  H1:       LDA #$49       ; 'I'",
+    "062A            STA $F001",
+    "062D            RTS",
+    "0630  H2:       LDA #$21       ; '!'",
+    "0632            STA $F001",
+    "0635            RTS"
+  ],
+  "image": {
+    "0x0600": "A0 00 B9 00 10 C9 FF F0 07 20 12 06 C8 4C 02 06",
+    "0x0610": "00",
+    "0x0612": "0A AA BD 01 07 48 BD 00 07 48 60",
+    "0x0620": "A9 48 8D 01 F0 60",
+    "0x0628": "A9 49 8D 01 F0 60",
+    "0x0630": "A9 21 8D 01 F0 60",
+    "0x0700": "1F 06 27 06 2F 06",
+    "0x1000": "00 01 02 FF"
+  }
+}

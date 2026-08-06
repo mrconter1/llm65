@@ -1,0 +1,30 @@
+{
+  "name": "sum5",
+  "description": "Sums five bytes through a subroutine call. The smallest useful rung: a counted loop, JSR/RTS, and abs,X indexing.",
+  "expect": {
+    "steps": 51,
+    "memory": {"0x2000": "0F"}
+  },
+  "source": [
+    "0600            LDX #$00",
+    "0602            LDA #$00",
+    "0604            STA $00",
+    "0606  LOOP:     LDA $00",
+    "0608            JSR ADDBYTE",
+    "060B            STA $00",
+    "060D            INX",
+    "060E            CPX #$05",
+    "0610            BNE LOOP",
+    "0612            LDA $00",
+    "0614            STA $2000",
+    "0617            BRK",
+    "0618  ADDBYTE:  CLC",
+    "0619            ADC $1000,X",
+    "061C            RTS"
+  ],
+  "image": {
+    "0x0600": "A2 00 A9 00 85 00 A5 00 20 18 06 85 00 E8 E0 05",
+    "0x0610": "D0 F4 A5 00 8D 00 20 00 18 7D 00 10 60",
+    "0x1000": "01 02 03 04 05"
+  }
+}
