@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llm65"
+version = "0.1.0"
+description = "An LLM as the CPU: single-stepped 6502 execution as a measurable eval"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+runner = ["anthropic>=0.90"]   # only needed to call a real model
+dev = ["py65"]                 # only needed for tests/test_vs_py65.py
+
+[tool.setuptools]
+packages = ["isa", "emulator", "spec", "programs", "runner"]
+
+[tool.setuptools.package-data]
+spec = ["*.tmpl"]
+programs = ["*.json"]

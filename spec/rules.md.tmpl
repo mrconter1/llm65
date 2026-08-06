@@ -1,0 +1,49 @@
+# Computer Architecture
+
+## Rules
+
+```
+Memory: 16-bit address (0x0000-0xFFFF) -> one byte.
+        Memory is given as hex runs, so {"0x0600": "A2 00 A9 4C"} means
+        0x0600=A2, 0x0601=00, 0x0602=A9, 0x0603=4C.
+        Any address not listed holds 0x00.
+
+Addressing:
+{{ADDRESSING}}
+
+Stack:  SP starts at 0xFF and the stack lives in page 1.
+        Push: write to 0x0100+SP, then SP -= 1.
+        Pull: SP += 1, then read from 0x0100+SP.
+        SP wraps within 0x0100-0x01FF.
+JSR:    the return address is the address of the byte AFTER the 3-byte JSR
+        instruction. Push (return address - 1), high byte first, then low.
+RTS:    pull the low byte then the high byte, add 1; that is the new pc.
+
+Output: writing to 0xF001 stores the byte there AND appends it to the
+        program's output stream.
+
+Flags - N, Z, C and V exist. There are no other flags.
+        N: bit 7 of the result.
+        Z: result == 0.
+        C (ADC): carry out of bit 7.
+        C (SBC): set when no borrow was needed, i.e. the result was >= 0.
+        C (CMP/CPX/CPY): set if register >= operand.
+        C (shifts and rotates): the bit that was shifted out.
+        V (ADC/SBC only): set when both inputs share a sign and the result's
+           sign differs from theirs. Signed overflow, not carry.
+        Arithmetic is always binary. There is no decimal mode.
+        Loads set N,Z. Stores, branches and jumps affect no flags.
+        The right-hand column of the instruction table lists exactly which
+        flags each instruction writes; it leaves all others untouched.
+
+Halting: BRK sets halted = true. It pushes nothing and uses no vector.
+```
+
+## Instructions
+
+Sizes in parentheses are the total instruction length in bytes, opcode
+included.
+
+```
+{{INSTRUCTIONS}}
+```

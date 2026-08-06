@@ -1,0 +1,10 @@
+# run artifacts - every run writes steps.jsonl + report.json here
+results/
+
+# python
+__pycache__/
+*.egg-info/
+.venv/
+
+# generated - `python -m spec.render > spec.md`
+/spec.md
