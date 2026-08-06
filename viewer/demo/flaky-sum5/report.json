@@ -1,0 +1,12 @@
+{
+  "program": "sum5",
+  "backend": "flaky",
+  "steps": 9,
+  "transitions_ok": 6,
+  "transition_accuracy": 0.6666666666666666,
+  "first_divergence": 4,
+  "format_failures": 0,
+  "ended": "halted",
+  "output": "",
+  "usage": null
+}

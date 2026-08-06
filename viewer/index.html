@@ -1,0 +1,770 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llm65 trace viewer</title>
+</head>
+<body>
+<style>
+  :root {
+    --ground: #101312; --panel: #171c19; --edge: #242b27;
+    --ink: #c6d1c9; --dim: #6e7a73; --faint: #454f49;
+    --ok: #58c46b; --fail: #e05a4e;
+    --wr: #e8b44c; --pc: #5aa7e0;
+    --mono: "Cascadia Mono", "JetBrains Mono", Consolas, "SF Mono", monospace;
+    --sans: system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: var(--ground); color: var(--ink); }
+  body { font-family: var(--mono); font-size: 12.5px; line-height: 1.5;
+         padding: 14px 16px 20px; }
+  button, select, input {
+    font: inherit; color: var(--ink); background: var(--panel);
+    border: 1px solid var(--edge); border-radius: 3px; padding: 3px 9px;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--wr); color: var(--wr); }
+  button:focus-visible, select:focus-visible, input:focus-visible {
+    outline: 2px solid var(--wr); outline-offset: 1px; }
+  button:disabled { opacity: .4; cursor: default; }
+  button:disabled:hover { border-color: var(--edge); color: var(--ink); }
+
+  header { display: flex; flex-wrap: wrap; align-items: baseline;
+           gap: 10px 18px; margin-bottom: 12px; }
+  header h1 { font-size: 14px; font-weight: 700; letter-spacing: .12em;
+              text-transform: uppercase; color: var(--wr); }
+  header h1 span { color: var(--dim); font-weight: 400; }
+  #sources { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .hint { font-family: var(--sans); font-size: 11.5px; color: var(--dim); }
+
+  #live-bar { display: none; flex-wrap: wrap; gap: 6px; align-items: center;
+              padding: 8px 10px; margin-bottom: 12px;
+              background: var(--panel); border: 1px solid var(--edge);
+              border-radius: 4px; }
+  #live-bar.on { display: flex; }
+  #live-bar .sep { width: 1px; align-self: stretch; background: var(--edge);
+                   margin: 0 4px; }
+  #live-bar input { width: 70px; }
+
+  #grid { display: grid; grid-template-columns: 230px minmax(0, 1fr) minmax(0, 1fr);
+          gap: 12px; align-items: start; }
+  @media (max-width: 1100px) { #grid { grid-template-columns: 230px 1fr;
+    grid-auto-flow: dense; } }
+  @media (max-width: 760px) { #grid { grid-template-columns: 1fr; } }
+
+  .q { display: inline-grid; place-items: center; width: 14px; height: 14px;
+       border-radius: 50%; border: 1px solid var(--faint); color: var(--dim);
+       font-size: 10px; cursor: help; margin-left: 6px; vertical-align: 1px;
+       font-weight: 400; text-transform: none; letter-spacing: 0; }
+  .q:hover { border-color: var(--wr); color: var(--wr); }
+
+  .panel { background: var(--panel); border: 1px solid var(--edge);
+           border-radius: 4px; padding: 10px 12px; }
+  .panel + .panel { margin-top: 12px; }
+  .panel h2 { font-size: 10.5px; font-weight: 600; letter-spacing: .14em;
+              text-transform: uppercase; color: var(--dim);
+              margin-bottom: 8px; }
+
+  table.regs { border-collapse: collapse; width: 100%;
+               font-variant-numeric: tabular-nums; }
+  table.regs td { padding: 1px 8px 1px 0; }
+  table.regs td:first-child { color: var(--dim); width: 3.5em; }
+  .regmiss { color: var(--fail); }
+  .regmiss small { color: var(--dim); }
+  .flags { display: flex; gap: 6px; margin-top: 6px; }
+  .flag { width: 22px; text-align: center; border: 1px solid var(--edge);
+          border-radius: 3px; color: var(--faint); }
+  .flag.on { color: var(--ground); background: var(--ink);
+             border-color: var(--ink); }
+  .flag.miss { border-color: var(--fail); color: var(--fail); }
+
+  .pill { display: inline-block; padding: 0 8px; border-radius: 9px;
+          font-size: 11px; border: 1px solid var(--edge); color: var(--dim); }
+  .pill.ok   { color: var(--ok);   border-color: var(--ok); }
+  .pill.fail { color: var(--fail); border-color: var(--fail); }
+  .pill.warn { color: var(--wr);   border-color: var(--wr); }
+
+  #judge .mismatch { color: var(--fail); white-space: pre-wrap; }
+  #judge .expected { color: var(--dim); margin-top: 6px; }
+  #judge dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; }
+  #judge dt { color: var(--dim); }
+
+  #hex { overflow-x: auto; }
+  #hex .region { margin-bottom: 10px; }
+  #hex .rlabel { color: var(--faint); font-size: 10.5px; margin-bottom: 2px; }
+  #hex .row { white-space: pre; }
+  #hex .addr { color: var(--dim); }
+  #hex b { font-weight: 400; }
+  #hex .z { color: var(--faint); }
+  #hex .pcb { color: var(--ground); background: var(--pc); border-radius: 2px; }
+  #hex .wrb { color: var(--ground); background: var(--wr); border-radius: 2px; }
+  #hex .missb { color: var(--ground); background: var(--fail); border-radius: 2px; }
+
+  #source { max-height: 62vh; overflow: auto; white-space: pre; }
+  #source .line.cur { color: var(--wr); background: rgba(232, 180, 76, .08); }
+  #source .line { padding: 0 4px; }
+
+  #console { min-height: 40px; white-space: pre-wrap; color: var(--ok);
+             font-size: 13px; }
+
+  #transport { display: flex; flex-wrap: wrap; align-items: center;
+               gap: 8px; margin-top: 12px; }
+  #stepinfo { font-variant-numeric: tabular-nums; color: var(--dim); }
+  #stepinfo b { color: var(--ink); font-weight: 400; }
+  label.chk { display: flex; gap: 4px; align-items: center; color: var(--dim);
+              font-family: var(--sans); font-size: 11.5px; }
+
+  #timeline { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 8px; }
+  #timeline .cell { width: 9px; height: 16px; border-radius: 1px;
+                    background: var(--faint); cursor: pointer; border: 0;
+                    padding: 0; }
+  #timeline .cell.ok { background: var(--ok); }
+  #timeline .cell.fail { background: var(--fail); }
+  #timeline .cell.off { opacity: .45; }
+  #timeline .cell.cur { outline: 2px solid var(--wr); outline-offset: 1px; }
+
+  #drop.dragging::after {
+    content: "drop meta.json + steps.jsonl"; position: fixed; inset: 0;
+    display: grid; place-items: center; font-size: 18px; color: var(--wr);
+    background: rgba(16, 19, 18, .88); border: 2px dashed var(--wr); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div id="drop">
+<header>
+  <h1>llm65 <span>trace viewer</span></h1>
+  <span id="conn" class="pill" title="server connected = served by runner.server: the runs dropdown, fetch, follow and live sessions all work. playback only = no server; drag-drop still works.">detecting&hellip;</span>
+  <div id="sources">
+    <select id="server-runs" hidden
+            title="runs in results/ on the server, newest first - selecting one loads it; runs still executing are marked and followed automatically"></select>
+    <select id="run-select" title="switch between loaded runs"></select>
+    <button id="btn-open" title="open a run's meta.json + steps.jsonl from disk">open run&hellip;</button>
+    <input id="file-input" type="file" multiple hidden>
+    <input id="fetch-path" placeholder="results/&hellip;" size="24"
+           title="run directory relative to the server root, e.g. results/20260806-...-sum5-claude-sonnet-5">
+    <button id="btn-fetch">fetch</button><span class="q" title="Load a run over HTTP: type a directory path relative to the repo root (e.g. results/20260806-...-sum5-claude-sonnet-5) and press fetch. The page must be served (python -m runner.server) - browsers block fetch() from file:// pages.">?</span>
+    <label class="chk"><input type="checkbox" id="chk-follow"> follow</label><span class="q" title="Re-fetches the path on the left every second. Start a batch run (python -m runner ...), paste its results/ path, tick follow, and watch steps appear as they happen.">?</span>
+    <button id="btn-live" hidden>live session&hellip;</button><span class="q" id="q-live" hidden title="Interactive mode (only when served by runner.server): creates a machine server-side and steps it on demand. With the claude backend every press of step costs exactly one API call. poke edits a memory byte mid-run; reset restarts the program.">?</span>
+  </div>
+  <span class="hint" id="status">drag a run folder's files anywhere, or open/fetch one</span>
+</header>
+
+<div id="live-bar">
+  <select id="live-program"></select>
+  <select id="live-backend">
+    <option value="oracle">oracle</option>
+    <option value="flaky">flaky</option>
+    <option value="claude">claude</option>
+  </select>
+  <input id="live-model" list="model-list" value="claude-sonnet-5" size="18"
+         title="model to step with - pick from the list or type any model id">
+  <datalist id="model-list">
+    <option>claude-opus-5</option>
+    <option>claude-sonnet-5</option>
+    <option>claude-haiku-4-5</option>
+    <option>claude-fable-5</option>
+  </datalist>
+  <select id="live-effort" title="reasoning effort (claude backend only) - lower is faster and cheaper">
+    <option value="">effort: default</option>
+    <option>low</option><option>medium</option><option>high</option>
+    <option>xhigh</option><option>max</option>
+  </select>
+  <button id="live-start">start</button>
+  <div class="sep"></div>
+  <button id="live-step">step</button>
+  <button id="live-step10">step 10</button>
+  <button id="live-run">run to end</button>
+  <button id="live-reset">reset</button>
+  <div class="sep"></div>
+  <input id="poke-addr" placeholder="0x0000" title="poke address">
+  <input id="poke-val" placeholder="FF" title="poke value">
+  <button id="live-poke">poke</button>
+</div>
+
+<div id="grid">
+  <div>
+    <div class="panel">
+      <h2>Registers<span class="q" title="CPU state after the selected step. Red = the model's claim differs from what the reference emulator expected; the expected value is shown inline. Flags: N negative, Z zero, C carry, V overflow - filled means set.">?</span></h2>
+      <div id="regs"></div>
+    </div>
+    <div class="panel">
+      <h2>Judge<span class="q" title="Verdict for the selected step. transition: was this single step executed correctly given the state the model actually held (stays meaningful even after earlier mistakes). golden: is the run still byte-identical to the reference trajectory from the start - once lost it never comes back. tokens: API usage for this step.">?</span></h2>
+      <div id="judge"></div>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Memory<span class="q" title="Full machine memory reconstructed at the selected step (no emulation - the start image plus every logged write folded together). Blue = pc, the next instruction's first byte. Yellow = bytes this step wrote. Red = bytes the judge flagged as wrong. Dim zeroes were never set.">?</span></h2>
+    <div id="hex"></div>
+  </div>
+  <div>
+    <div class="panel">
+      <h2>Source<span class="q" title="Hand-written assembly listing from the program's JSON file. The highlighted line is where pc points. Note: the machine executes the bytes in Memory, not this listing - it is a human aid.">?</span></h2>
+      <div id="source"></div>
+    </div>
+    <div class="panel">
+      <h2>Output<span class="q" title="Every byte the program wrote to 0xF001 (the memory-mapped output port), decoded as text.">?</span></h2>
+      <div id="console"></div>
+    </div>
+  </div>
+</div>
+
+<div id="transport">
+  <button id="btn-first" title="to start">|&lt;</button>
+  <button id="btn-prev" title="back one step (left arrow)">&lt;</button>
+  <button id="btn-play" title="play">&#9654;</button>
+  <button id="btn-next" title="forward one step (right arrow)">&gt;</button>
+  <button id="btn-last" title="to end">&gt;|</button>
+  <span id="stepinfo"></span>
+  <button id="btn-prompt" title="copy the exact prompt the next step would send">copy prompt</button>
+  <span class="q" title="Copies the full prompt for the NEXT instruction from the state shown: the system prompt (rendered spec + task instructions, the cached prefix) plus the user payload (cpu + memory JSON). Paste it anywhere to see exactly what the model sees each step.">?</span>
+  <span class="q" title="Keyboard: left/right arrows step, play animates. The timeline below has one cell per executed step: green = correct transition, red = wrong, faded = the run had already left the golden trace. Click any cell to jump there.">?</span>
+</div>
+<div id="timeline"></div>
+</div>
+
+<script>
+"use strict";
+/* llm65 trace viewer - playback of runner logs, live tail, attached server.
+   No emulation happens here: a run is start image + logged deltas, and
+   scrubbing to step N is folding N write-lists into a byte map. */
+
+const $ = id => document.getElementById(id);
+const OUTPUT_PORT = 0xF001;
+
+const runs = new Map();      // name -> {meta, records}
+let cur = null;              // active run
+let idx = -1;                // selected step, -1 = initial state
+let playTimer = null;
+let followTimer = null;
+let liveMode = false;
+
+/* ---------- data ---------- */
+
+function parseImage(image) {
+  const mem = new Map();
+  for (const [key, runText] of Object.entries(image)) {
+    let addr = parseInt(key, 16);
+    for (const token of runText.trim().split(/\s+/))
+      mem.set(addr++, parseInt(token, 16));
+  }
+  return mem;
+}
+
+function computeLayout(run) {
+  // stable hex layout: every address the run can ever show
+  const addrs = new Set(run.base.keys());
+  for (const r of run.records) {
+    if (r.pc) addrs.add(parseInt(r.pc, 16));
+    for (const w of r.writes || []) addrs.add(parseInt(w.addr, 16));
+    for (const w of (r.expected && r.expected.writes) || [])
+      addrs.add(parseInt(w.addr, 16));
+  }
+  run.regions = groupRegions([...addrs].sort((a, b) => a - b));
+}
+
+function loadRun(name, meta, records, path) {
+  const run = { name, meta, records, path,
+                base: parseImage(meta.program.image) };
+  computeLayout(run);
+  runs.set(name, run);
+  const sel = $("run-select");
+  if (![...sel.options].some(o => o.value === name))
+    sel.add(new Option(name, name));
+  sel.value = name;
+  activate(name, records.length - 1);
+}
+
+function groupRegions(sorted) {
+  const regions = [];
+  for (const addr of sorted) {
+    const last = regions[regions.length - 1];
+    if (last && addr - last.end <= 32) last.end = addr;
+    else regions.push({ start: addr, end: addr });
+  }
+  return regions;
+}
+
+function activate(name, at) {
+  cur = runs.get(name);
+  idx = Math.min(at, cur.records.length - 1);
+  render();
+}
+
+/* state after step idx (idx = -1 -> initial) */
+function stateAt(run, at) {
+  const mem = new Map(run.base);
+  let output = "";
+  for (let i = 0; i <= at; i++) {
+    for (const w of run.records[i].writes || []) {
+      const addr = parseInt(w.addr, 16), value = parseInt(w.value, 16);
+      mem.set(addr, value);
+      if (addr === OUTPUT_PORT) output += String.fromCharCode(value);
+    }
+  }
+  const cpu = at < 0 ? run.meta.start : run.records[at].cpu;
+  return { mem, output, cpu };
+}
+
+/* ---------- rendering ---------- */
+
+function esc(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+}
+
+function render() {
+  if (!cur) return;
+  const record = idx >= 0 ? cur.records[idx] : null;
+  const state = stateAt(cur, idx);
+  if (!state.cpu) return;   // failed step with no cpu: show previous
+  const written = new Set((record && record.writes || [])
+                          .map(w => parseInt(w.addr, 16)));
+  const missAddrs = new Set();
+  for (const m of (record && record.mismatches) || []) {
+    const match = /mem\[0x([0-9A-Fa-f]{4})\]/.exec(m);
+    if (match) missAddrs.add(parseInt(match[1], 16));
+  }
+  renderRegs(state.cpu, record);
+  renderJudge(record);
+  renderHex(state, written, missAddrs);
+  renderSource(state.cpu);
+  $("console").textContent = state.output;
+  renderTransport();
+  renderTimeline();
+}
+
+function renderRegs(cpu, record) {
+  const expected = record && record.expected && record.expected.cpu;
+  const row = (label, value, expectedValue) => {
+    const miss = expected && expectedValue !== undefined
+                 && String(value) !== String(expectedValue);
+    return `<tr><td>${label}</td><td class="${miss ? "regmiss" : ""}">` +
+           `${esc(value)}${miss ? ` <small>exp ${esc(expectedValue)}</small>` : ""}` +
+           `</td></tr>`;
+  };
+  let html = "<table class='regs'>";
+  html += row("PC", cpu.pc, expected && expected.pc);
+  html += row("A", cpu.a, expected && expected.a);
+  html += row("X", cpu.x, expected && expected.x);
+  html += row("Y", cpu.y, expected && expected.y);
+  html += row("SP", cpu.sp, expected && expected.sp);
+  html += "</table><div class='flags'>";
+  for (const flag of ["n", "z", "c", "v"]) {
+    const on = cpu.flags[flag] === 1;
+    const miss = expected && expected.flags[flag] !== cpu.flags[flag];
+    html += `<span class="flag ${on ? "on" : ""} ${miss ? "miss" : ""}">` +
+            `${flag.toUpperCase()}</span>`;
+  }
+  html += "</div>";
+  if (cpu.halted) html += `<div style="margin-top:6px"><span class="pill warn">halted</span></div>`;
+  $("regs").innerHTML = html;
+}
+
+function renderJudge(record) {
+  if (!record) {
+    $("judge").innerHTML = `<span class="hint">initial state - step forward</span>`;
+    return;
+  }
+  let html = `<dl><dt>op</dt><dd>${esc(record.op || "?")} @ ${esc(record.pc)}</dd>`;
+  if ("transition_ok" in record)
+    html += `<dt>transition</dt><dd><span class="pill ${record.transition_ok ? "ok" : "fail"}">` +
+            `${record.transition_ok ? "correct" : "wrong"}</span></dd>`;
+  if ("on_golden" in record)
+    html += `<dt>golden</dt><dd><span class="pill ${record.on_golden ? "ok" : ""}">` +
+            `${record.on_golden ? "on trace" : "diverged"}</span></dd>`;
+  if (record.usage)
+    html += `<dt>tokens</dt><dd>${record.usage.output} out, ` +
+            `${record.usage.cache_read} cached</dd>`;
+  html += "</dl>";
+  for (const key of Object.keys(record))
+    if (key.startsWith("error"))
+      html += `<div class="mismatch">${esc(key)}: ${esc(record[key])}</div>`;
+  if (record.mismatches)
+    html += `<div class="mismatch">${record.mismatches.map(esc).join("\n")}</div>` +
+            `<div class="expected">red bytes and registers show the claim; ` +
+            `expected values inline</div>`;
+  $("judge").innerHTML = html;
+}
+
+function renderHex(state, written, missAddrs) {
+  const pc = parseInt(state.cpu.pc, 16);
+  let html = "";
+  for (const region of cur.regions) {
+    const start = region.start & ~0xF, end = region.end | 0xF;
+    html += `<div class="region"><div class="rlabel">` +
+            `0x${hex4(start)} - 0x${hex4(end)}</div>`;
+    for (let row = start; row <= end; row += 16) {
+      let cells = "";
+      for (let addr = row; addr < row + 16; addr++) {
+        const value = state.mem.get(addr) ?? 0;
+        let cls = value === 0 ? "z" : "";
+        if (addr === pc) cls = "pcb";
+        if (written.has(addr)) cls = "wrb";
+        if (missAddrs.has(addr)) cls = "missb";
+        cells += `<b class="${cls}">${hex2(value)}</b> `;
+      }
+      html += `<div class="row"><span class="addr">${hex4(row)}</span>  ${cells}</div>`;
+    }
+    html += "</div>";
+  }
+  $("hex").innerHTML = html;
+}
+
+function hex2(v) { return v.toString(16).toUpperCase().padStart(2, "0"); }
+function hex4(v) { return v.toString(16).toUpperCase().padStart(4, "0"); }
+
+function renderSource(cpu) {
+  const source = cur.meta.program.source || [];
+  const pc = parseInt(cpu.pc, 16);
+  let html = "", curLine = null;
+  source.forEach((line, i) => {
+    const match = /^([0-9A-Fa-f]{4})\b/.exec(line.trim());
+    const isCur = match && parseInt(match[1], 16) === pc;
+    if (isCur) curLine = i;
+    html += `<div class="line ${isCur ? "cur" : ""}">${esc(line)}</div>`;
+  });
+  $("source").innerHTML = html ||
+    `<span class="hint">no source listing in this run</span>`;
+  if (curLine !== null) {
+    const el = $("source").children[curLine];
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function renderTransport() {
+  const n = cur.records.length;
+  const rec = idx >= 0 ? cur.records[idx] : null;
+  $("stepinfo").innerHTML =
+    `step <b>${idx + 1}</b> / ${n}` +
+    (rec && rec.op ? ` &nbsp;<b>${esc(rec.op)}</b>` : "") +
+    ` &nbsp;<span class="hint">${esc(cur.name)}</span>`;
+}
+
+function renderTimeline() {
+  const el = $("timeline");
+  el.innerHTML = "";
+  cur.records.forEach((record, i) => {
+    const cell = document.createElement("button");
+    cell.className = "cell " +
+      (record.transition_ok === true ? "ok" :
+       record.transition_ok === false ? "fail" : "") +
+      (record.on_golden === false ? " off" : "") +
+      (i === idx ? " cur" : "");
+    cell.title = `step ${i}: ${record.op || "?"}` +
+      (record.transition_ok === false ? " (wrong)" : "");
+    cell.onclick = () => { idx = i; render(); };
+    el.appendChild(cell);
+  });
+}
+
+/* ---------- navigation ---------- */
+
+function go(to) {
+  if (!cur) return;
+  idx = Math.max(-1, Math.min(to, cur.records.length - 1));
+  render();
+}
+$("btn-first").onclick = () => go(-1);
+$("btn-prev").onclick = () => go(idx - 1);
+$("btn-next").onclick = () => go(idx + 1);
+$("btn-last").onclick = () => go(Infinity);
+$("btn-play").onclick = () => {
+  if (playTimer) { clearInterval(playTimer); playTimer = null;
+                   $("btn-play").innerHTML = "&#9654;"; return; }
+  $("btn-play").innerHTML = "&#10074;&#10074;";
+  playTimer = setInterval(() => {
+    if (!cur || idx >= cur.records.length - 1) { $("btn-play").click(); return; }
+    go(idx + 1);
+  }, 160);
+};
+document.addEventListener("keydown", event => {
+  if (event.target.tagName === "INPUT") return;
+  if (event.key === "ArrowRight") { go(idx + 1); event.preventDefault(); }
+  if (event.key === "ArrowLeft")  { go(idx - 1); event.preventDefault(); }
+});
+$("run-select").onchange = event => activate(event.target.value, Infinity);
+
+/* ---------- copy prompt ---------- */
+
+/* Port of emulator/memory.py Memory.to_json: nonzero anchors grouped into
+   regions (gaps of up to 4 zeros swallowed), rows split at 16-byte
+   boundaries. Display-only - judging always happens in Python. */
+function memToJson(mem) {
+  const anchors = [...mem.keys()].filter(a => mem.get(a) !== 0)
+                                 .sort((a, b) => a - b);
+  if (!anchors.length) return {};
+  const regions = [];
+  let start = anchors[0], prev = anchors[0];
+  for (const addr of anchors.slice(1)) {
+    if (addr - prev - 1 > 4) { regions.push([start, prev]); start = addr; }
+    prev = addr;
+  }
+  regions.push([start, prev]);
+  const out = {};
+  for (const [lo, hi] of regions) {
+    let addr = lo;
+    while (addr <= hi) {
+      const end = Math.min(hi, (Math.floor(addr / 16) + 1) * 16 - 1);
+      const bytes = [];
+      for (let a = addr; a <= end; a++) bytes.push(hex2(mem.get(a) ?? 0));
+      out["0x" + hex4(addr)] = bytes.join(" ");
+      addr = end + 1;
+    }
+  }
+  return out;
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch (error) {
+    const area = document.createElement("textarea");
+    area.value = text; document.body.appendChild(area); area.select();
+    const ok = document.execCommand("copy"); area.remove(); return ok;
+  }
+}
+
+$("btn-prompt").onclick = async () => {
+  if (!cur) return;
+  const state = stateAt(cur, idx);
+  const payload = JSON.stringify(
+    { cpu: state.cpu, memory: memToJson(state.mem) }, null, 1);
+  let system = cur.meta.prompt && cur.meta.prompt.system;
+  if (!system) {
+    try { system = (await api("spec")).system; } catch (error) { /* offline */ }
+  }
+  const text = system
+    ? `=== SYSTEM (cached prefix, identical every step) ===\n\n${system}\n` +
+      `\n=== USER (state for the next step) ===\n\n${payload}\n`
+    : `=== USER (state for the next step) ===\n\n${payload}\n\n` +
+      `(system prompt not stored in this trace and no server attached - ` +
+      `run "python -m spec.render" to see it)\n`;
+  setStatus(await copyText(text)
+    ? `prompt for step ${idx + 1} copied (${text.length} chars)`
+    : "copy failed - browser blocked clipboard access");
+};
+
+/* ---------- loading: files ---------- */
+
+async function loadFiles(files) {
+  let meta = null, records = null, name = "run";
+  for (const file of files) {
+    const text = await file.text();
+    if (file.name === "meta.json") meta = JSON.parse(text);
+    if (file.name === "steps.jsonl")
+      records = text.split("\n").filter(Boolean).map(JSON.parse);
+    if (file.webkitRelativePath)
+      name = file.webkitRelativePath.split("/")[0];
+  }
+  if (meta && records) {
+    name = `${meta.program.name}-${meta.backend}`;
+    loadRun(name, meta, records);
+    setStatus(`loaded ${name}: ${records.length} steps`);
+  } else setStatus("need both meta.json and steps.jsonl");
+}
+$("btn-open").onclick = () => $("file-input").click();
+$("file-input").onchange = event => loadFiles([...event.target.files]);
+const drop = $("drop");
+document.addEventListener("dragover", event => {
+  event.preventDefault(); drop.classList.add("dragging"); });
+document.addEventListener("dragleave", event => {
+  if (!event.relatedTarget) drop.classList.remove("dragging"); });
+document.addEventListener("drop", event => {
+  event.preventDefault(); drop.classList.remove("dragging");
+  loadFiles([...event.dataTransfer.files]);
+});
+
+/* ---------- loading: fetch + follow ---------- */
+
+async function fetchRun(path) {
+  const base = path.replace(/\/$/, "");
+  const meta = await (await fetch(`${base}/meta.json`,
+                                  { cache: "no-store" })).json();
+  const text = await (await fetch(`${base}/steps.jsonl`,
+                                  { cache: "no-store" })).text();
+  const records = text.split("\n").filter(Boolean).map(JSON.parse);
+  return { meta, records };
+}
+
+$("btn-fetch").onclick = async () => {
+  const path = $("fetch-path").value.trim();
+  if (!path) return;
+  try {
+    const { meta, records } = await fetchRun(path);
+    loadRun(`${meta.program.name}-${meta.backend}`, meta, records, path);
+    setStatus(`fetched ${path}: ${records.length} steps`);
+  } catch (error) { setStatus(`fetch failed: ${error.message}`); }
+};
+
+$("chk-follow").onchange = event => {
+  clearInterval(followTimer); followTimer = null;
+  if (!event.target.checked) return;
+  followTimer = setInterval(async () => {
+    const path = $("fetch-path").value.trim();
+    if (!path) return;
+    try {
+      const { meta, records } = await fetchRun(path);
+      const name = `${meta.program.name}-${meta.backend}`;
+      const atEnd = !cur || idx >= cur.records.length - 1;
+      loadRunQuiet(name, meta, records, path);
+      if (atEnd) go(Infinity); else render();
+    } catch (error) { /* keep polling */ }
+  }, 1000);
+};
+function loadRunQuiet(name, meta, records, path) {
+  if (runs.has(name)) {
+    const run = runs.get(name);
+    run.meta = meta; run.records = records;
+    if (path) run.path = path;
+    run.base = parseImage(meta.program.image);
+    computeLayout(run);
+    cur = run;
+  } else loadRun(name, meta, records, path);
+}
+
+/* Auto-refresh: every 5s, re-fetch whichever path-loaded run is active and
+   re-render if it grew. Makes follow mostly redundant - the checkbox remains
+   as the faster 1s tail for watching a step-by-step run land live. */
+async function refreshActive() {
+  if (!cur || !cur.path) return;
+  const { meta, records } = await fetchRun(cur.path);
+  if (records.length === cur.records.length) return;
+  const atEnd = idx >= cur.records.length - 1;
+  loadRunQuiet(cur.name, meta, records, cur.path);
+  if (atEnd) go(Infinity); else render();
+  setStatus(`${cur.name} updated: ${records.length} steps`);
+}
+setInterval(() => {
+  if (!followTimer) refreshActive().catch(() => {});
+}, 5000);
+
+/* ---------- attached live session (runner.server) ---------- */
+
+async function api(path, body) {
+  const response = await fetch(`/api/${path}`, body === undefined
+    ? { cache: "no-store" }
+    : { method: "POST", body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json" } });
+  if (!response.ok) throw new Error((await response.text()).slice(0, 200));
+  return response.json();
+}
+
+function showDump(dump) {
+  loadRunQuiet(`live-${dump.meta.program.name}-${dump.meta.backend}`,
+               dump.meta, dump.records);
+  go(Infinity);
+  const report = dump.report;
+  setStatus(`live: ${report.steps} steps, ${report.ended}` +
+            (report.first_divergence !== null
+             ? `, diverged at ${report.first_divergence}` : ""));
+}
+
+async function refreshRuns() {
+  const { runs: list } = await api("runs");
+  const select = $("server-runs");
+  const previous = select.value;
+  select.innerHTML = "";
+  select.add(new Option(`server runs (${list.length})`, ""));
+  for (const entry of list)
+    select.add(new Option((entry.done ? "" : "▶ ") +
+                          entry.path.replace("results/", ""), entry.path));
+  if ([...select.options].some(o => o.value === previous))
+    select.value = previous;
+  return list;
+}
+
+async function openServerRun(path) {
+  $("fetch-path").value = path;
+  const { meta, records } = await fetchRun(path);
+  loadRun(`${meta.program.name}-${meta.backend}`, meta, records, path);
+  let done = true;
+  try { done = (await fetch(`${path}/report.json`, { cache: "no-store" })).ok; }
+  catch (error) { done = false; }
+  const follow = $("chk-follow");
+  if (!done && !follow.checked) {
+    follow.checked = true;
+    follow.onchange({ target: follow });
+    setStatus(`following ${path} - run in progress`);
+  } else {
+    setStatus(`loaded ${path}: ${records.length} steps`);
+  }
+}
+
+async function initLive() {
+  try {
+    const { programs } = await api("programs");
+    for (const name of programs)
+      $("live-program").add(new Option(name, name));
+    $("btn-live").hidden = false;
+    $("q-live").hidden = false;
+    $("conn").textContent = "server connected";
+    $("conn").classList.add("ok");
+    $("server-runs").hidden = false;
+    $("server-runs").onchange = event => {
+      if (event.target.value) openServerRun(event.target.value);
+    };
+    const list = await refreshRuns();
+    setInterval(() => refreshRuns().catch(() => {}), 5000);
+    return list;
+  } catch (error) {
+    $("conn").textContent = "playback only";
+    return null;
+  }
+}
+$("btn-live").onclick = () => $("live-bar").classList.toggle("on");
+$("live-start").onclick = async () => {
+  const body = {
+    program: $("live-program").value,
+    backend: $("live-backend").value,
+    model: $("live-model").value,
+    effort: $("live-effort").value || null,
+  };
+  try { showDump(await api("session", body)); }
+  catch (error) { setStatus(`start failed: ${error.message}`); }
+};
+const liveStep = count => async () => {
+  try { showDump(await api("session/step", { count })); }
+  catch (error) { setStatus(`step failed: ${error.message}`); }
+};
+$("live-step").onclick = liveStep(1);
+$("live-step10").onclick = liveStep(10);
+$("live-run").onclick = liveStep(100000);
+$("live-reset").onclick = async () => showDump(await api("session/reset", {}));
+$("live-poke").onclick = async () => {
+  try {
+    showDump(await api("session/poke", {
+      addr: $("poke-addr").value.trim(), value: $("poke-val").value.trim() }));
+  } catch (error) { setStatus(`poke failed: ${error.message}`); }
+};
+
+/* ---------- boot ---------- */
+
+function setStatus(text) { $("status").textContent = text; }
+
+if (window.EMBEDDED_RUNS) {
+  $("conn").textContent = "embedded demo";
+  for (const [name, data] of Object.entries(window.EMBEDDED_RUNS))
+    loadRun(name, data.meta, data.records);
+  go(-1);
+  setStatus("embedded demo runs - scrub the timeline or press play");
+} else {
+  (async () => {
+    const serverRuns = await initLive();
+    // demo runs shipped in the repo, as fallback content
+    for (const demo of ["demo/flaky-sum5", "demo/oracle-dispatch"]) {
+      try {
+        const { meta, records } = await fetchRun(demo);
+        loadRun(`${meta.program.name}-${meta.backend}`, meta, records, demo);
+      } catch (error) { /* not served from repo root, fine */ }
+    }
+    if (serverRuns && serverRuns.length) {
+      // live by default: open the newest real run, following if in progress
+      try { await openServerRun(serverRuns[0].path); return; }
+      catch (error) { /* fall through to demos */ }
+    }
+    if (cur) { go(-1); setStatus("demo runs loaded - scrub or press play"); }
+  })();
+}
+</script>
+</div>
+</body>
+</html>

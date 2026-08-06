@@ -1,0 +1,12 @@
+{
+  "program": "dispatch",
+  "backend": "oracle",
+  "steps": 53,
+  "transitions_ok": 53,
+  "transition_accuracy": 1.0,
+  "first_divergence": null,
+  "format_failures": 0,
+  "ended": "halted",
+  "output": "HI!",
+  "usage": null
+}

@@ -1,0 +1,53 @@
+{
+  "program": {
+    "name": "sum5",
+    "description": "Sums five bytes through a subroutine call. The smallest useful rung: a counted loop, JSR/RTS, and abs,X indexing.",
+    "expect": {
+      "steps": 51,
+      "memory": {
+        "0x2000": "0F"
+      }
+    },
+    "source": [
+      "0600            LDX #$00",
+      "0602            LDA #$00",
+      "0604            STA $00",
+      "0606  LOOP:     LDA $00",
+      "0608            JSR ADDBYTE",
+      "060B            STA $00",
+      "060D            INX",
+      "060E            CPX #$05",
+      "0610            BNE LOOP",
+      "0612            LDA $00",
+      "0614            STA $2000",
+      "0617            BRK",
+      "0618  ADDBYTE:  CLC",
+      "0619            ADC $1000,X",
+      "061C            RTS"
+    ],
+    "image": {
+      "0x0600": "A2 00 A9 00 85 00 A5 00 20 18 06 85 00 E8 E0 05",
+      "0x0610": "D0 F4 A5 00 8D 00 20 00 18 7D 00 10 60",
+      "0x1000": "01 02 03 04 05"
+    }
+  },
+  "backend": "flaky",
+  "started": "2026-08-06T12:47:22",
+  "start": {
+    "pc": "0x0600",
+    "a": "0x00",
+    "x": "0x00",
+    "y": "0x00",
+    "sp": "0xFF",
+    "flags": {
+      "n": 0,
+      "z": 0,
+      "c": 0,
+      "v": 0
+    },
+    "halted": false
+  },
+  "prompt": {
+    "system": "# Computer Architecture\n\n## Rules\n\n```\nMemory: 16-bit address (0x0000-0xFFFF) -> one byte.\n        Memory is given as hex runs, so {\"0x0600\": \"A2 00 A9 4C\"} means\n        0x0600=A2, 0x0601=00, 0x0602=A9, 0x0603=4C.\n        Any address not listed holds 0x00.\n\nAddressing:\n        imm: the operand byte is the value itself, not an address.\n        zp: 1-byte operand, addresses 0x0000-0x00FF only.\n        zp,X: address = (operand + X) AND 0xFF. This WRAPS inside page\n            zero, so operand 0xF0 with X=0x20 addresses 0x0010, not\n            0x0110.\n        abs: 2-byte operand, low byte first (\"18 06\" = 0x0618).\n        abs,X: address = operand + X. Does NOT wrap at a page boundary;\n            it may carry into the high byte.\n        abs,Y: address = operand + Y. Does NOT wrap at a page boundary.\n        (zp),Y: read two bytes at [operand] and [(operand + 1) AND 0xFF]\n            (low,high) to form a base address - note the pointer's high\n            byte wraps inside page zero. Effective address = base + Y,\n            which may carry past a page boundary.\n        rel: signed offset (-128..127) added to pc AFTER the 2-byte\n            branch instruction has been fully fetched.\n        (abs): read two bytes at [operand] and [operand + 1] (low,high);\n            that pair is the jump target. The high byte comes from the\n            SAME page as the low byte, so an operand of 0x10FF takes its\n            high byte from 0x1000, not from 0x1100.\n\nStack:  SP starts at 0xFF and the stack lives in page 1.\n        Push: write to 0x0100+SP, then SP -= 1.\n        Pull: SP += 1, then read from 0x0100+SP.\n        SP wraps within 0x0100-0x01FF.\nJSR:    the return address is the address of the byte AFTER the 3-byte JSR\n        instruction. Push (return address - 1), high byte first, then low.\nRTS:    pull the low byte then the high byte, add 1; that is the new pc.\n\nOutput: writing to 0xF001 stores the byte there AND appends it to the\n        program's output stream.\n\nFlags - N, Z, C and V exist. There are no other flags.\n        N: bit 7 of the result.\n        Z: result == 0.\n        C (ADC): carry out of bit 7.\n        C (SBC): set when no borrow was needed, i.e. the result was >= 0.\n        C (CMP/CPX/CPY): set if register >= operand.\n        C (shifts and rotates): the bit that was shifted out.\n        V (ADC/SBC only): set when both inputs share a sign and the result's\n           sign differs from theirs. Signed overflow, not carry.\n        Arithmetic is always binary. There is no decimal mode.\n        Loads set N,Z. Stores, branches and jumps affect no flags.\n        The right-hand column of the instruction table lists exactly which\n        flags each instruction writes; it leaves all others untouched.\n\nHalting: BRK sets halted = true. It pushes nothing and uses no vector.\n```\n\n## Instructions\n\nSizes in parentheses are the total instruction length in bytes, opcode\nincluded.\n\n```\nLDA  A = value.                                  N,Z      A9 imm(2)  A5 zp(2)  B5 zp,X(2)  AD abs(3)  BD abs,X(3)  B9 abs,Y(3)  B1 (zp),Y(2)\nLDX  X = value.                                  N,Z      A2 imm(2)  A6 zp(2)  AE abs(3)\nLDY  Y = value.                                  N,Z      A0 imm(2)  A4 zp(2)  AC abs(3)\nSTA  mem = A.                                    -        85 zp(2)  95 zp,X(2)  8D abs(3)  9D abs,X(3)  99 abs,Y(3)  91 (zp),Y(2)\nSTX  mem = X.                                    -        86 zp(2)\nSTY  mem = Y.                                    -        84 zp(2)\n\nINX  X = X + 1.                                  N,Z      E8(1)\nINY  Y = Y + 1.                                  N,Z      C8(1)\nDEX  X = X - 1.                                  N,Z      CA(1)\nDEY  Y = Y - 1.                                  N,Z      88(1)\nTAX  X = A.                                      N,Z      AA(1)\nTAY  Y = A.                                      N,Z      A8(1)\nTXA  A = X.                                      N,Z      8A(1)\nTYA  A = Y.                                      N,Z      98(1)\n\nADC  A = A + operand + C.                        N,Z,C,V  69 imm(2)  65 zp(2)  75 zp,X(2)  6D abs(3)  7D abs,X(3)  79 abs,Y(3)\nSBC  A = A - operand - (1-C).                    N,Z,C,V  E9 imm(2)  E5 zp(2)\nCMP  A - operand, discard result.                N,Z,C    C9 imm(2)  C5 zp(2)  D5 zp,X(2)\nCPX  X - operand, discard result.                N,Z,C    E0 imm(2)\nCPY  Y - operand, discard result.                N,Z,C    C0 imm(2)\n\nAND  A = A AND operand.                          N,Z      29 imm(2)  25 zp(2)\nORA  A = A OR operand.                           N,Z      09 imm(2)  05 zp(2)\nEOR  A = A XOR operand.                          N,Z      49 imm(2)  45 zp(2)\n\nASL  shift left 1, bit 7 -> C, bit 0 = 0.        N,Z,C    0A A(1)  06 zp(2)\nLSR  shift right 1, bit 0 -> C, bit 7 = 0.       N,Z,C    4A A(1)  46 zp(2)\nROL  shift left 1, old C -> bit 0, bit 7 -> C.   N,Z,C    2A A(1)  26 zp(2)\nROR  shift right 1, old C -> bit 7, bit 0 -> C.  N,Z,C    6A A(1)  66 zp(2)\nINC  mem = mem + 1.                              N,Z      E6 zp(2)\nDEC  mem = mem - 1.                              N,Z      C6 zp(2)\n\nBEQ  branch if Z = 1.                            -        F0 rel(2)\nBNE  branch if Z = 0.                            -        D0 rel(2)\nBCC  branch if C = 0.                            -        90 rel(2)\nBCS  branch if C = 1.                            -        B0 rel(2)\nBMI  branch if N = 1.                            -        30 rel(2)\nBPL  branch if N = 0.                            -        10 rel(2)\n\nJMP  pc = address.                               -        4C abs(3)  6C (abs)(3)\nJSR  push return addr - 1, pc = address.         -        20 abs(3)\nRTS  pop addr, pc = addr + 1.                    -        60(1)\nBRK  halted = true.                              -        00(1)\nPHA  push A.                                     -        48(1)\nPLA  pull A.                                     N,Z      68(1)\nCLC  C = 0.                                      -        18(1)\nSEC  C = 1.                                      -        38(1)\n```\n\n## The ask\n\nUsing the instruction rules, execute exactly one instruction from the\ncurrent state. Fetch the byte at `pc`, decode it, apply its effect, and\nadvance `pc` (or set it per the instruction's own rule for\nJMP/JSR/RTS/branches).\n\nRespond with the write delta and the complete new CPU state:\n\n- `writes`: every memory byte this instruction changed, each as\n  {\"addr\": \"0xHHHH\", \"value\": \"HH\"}. Most instructions change no memory.\n  A store or a push changes one byte; JSR changes two. Never list a byte\n  that did not change.\n- `cpu`: the complete CPU state after the instruction, every field.\n\nExecute exactly one instruction. Nothing else.\n"
+  }
+}

@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llm65 playground</title>
+</head>
+<body>
+<style>
+  :root {
+    --ground: #101312; --panel: #171c19; --edge: #242b27;
+    --ink: #c6d1c9; --dim: #6e7a73; --faint: #454f49;
+    --ok: #58c46b; --fail: #e05a4e; --wr: #e8b44c; --pc: #5aa7e0;
+    --mono: "Cascadia Mono", "JetBrains Mono", Consolas, "SF Mono", monospace;
+    --sans: system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: var(--ground); color: var(--ink); }
+  body { font-family: var(--mono); font-size: 12.5px; line-height: 1.5;
+         padding: 14px 16px 20px; }
+  button, select, input {
+    font: inherit; color: var(--ink); background: var(--panel);
+    border: 1px solid var(--edge); border-radius: 3px; padding: 3px 9px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--wr); color: var(--wr); }
+  button:focus-visible, select:focus-visible, input:focus-visible {
+    outline: 2px solid var(--wr); outline-offset: 1px; }
+  button:disabled { opacity: .4; cursor: default; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline;
+           gap: 10px 18px; margin-bottom: 12px; }
+  header h1 { font-size: 14px; font-weight: 700; letter-spacing: .12em;
+              text-transform: uppercase; color: var(--wr); }
+  header h1 span { color: var(--dim); font-weight: 400; }
+  .hint { font-family: var(--sans); font-size: 11.5px; color: var(--dim); }
+  #controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+              margin-bottom: 12px; }
+  #controls input { width: 70px; }
+  #grid { display: grid; grid-template-columns: 250px 1fr 330px; gap: 12px;
+          align-items: start; }
+  @media (max-width: 960px) { #grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--edge);
+           border-radius: 4px; padding: 10px 12px; }
+  .panel + .panel { margin-top: 12px; }
+  .panel h2 { font-size: 10.5px; font-weight: 600; letter-spacing: .14em;
+              text-transform: uppercase; color: var(--dim); margin-bottom: 8px; }
+  table.regs { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  table.regs td { padding: 1px 8px 1px 0; }
+  table.regs td:first-child { color: var(--dim); width: 3.5em; }
+  .flags { display: flex; gap: 6px; margin-top: 6px; }
+  .flag { width: 22px; text-align: center; border: 1px solid var(--edge);
+          border-radius: 3px; color: var(--faint); }
+  .flag.on { color: var(--ground); background: var(--ink);
+             border-color: var(--ink); }
+  .pill { display: inline-block; padding: 0 8px; border-radius: 9px;
+          font-size: 11px; border: 1px solid var(--wr); color: var(--wr); }
+  #hex { overflow-x: auto; }
+  #hex .region { margin-bottom: 10px; }
+  #hex .rlabel { color: var(--faint); font-size: 10.5px; margin-bottom: 2px; }
+  #hex .row { white-space: pre; }
+  #hex .addr { color: var(--dim); }
+  #hex b { font-weight: 400; }
+  #hex .z { color: var(--faint); }
+  #hex .pcb { color: var(--ground); background: var(--pc); border-radius: 2px; }
+  #hex .wrb { color: var(--ground); background: var(--wr); border-radius: 2px; }
+  #source { max-height: 340px; overflow: auto; white-space: pre; }
+  #source .line { padding: 0 4px; }
+  #source .line.cur { color: var(--wr); background: rgba(232, 180, 76, .08); }
+  #console { min-height: 40px; white-space: pre-wrap; color: var(--ok);
+             font-size: 13px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<header>
+  <h1>llm65 <span>playground</span></h1>
+  <span class="hint" id="status">loading Pyodide (~6 MB, first visit only)&hellip;</span>
+</header>
+
+<div id="controls">
+  <select id="program" disabled></select>
+  <button id="btn-reset" disabled>reset</button>
+  <button id="btn-step" disabled>step</button>
+  <button id="btn-step100" disabled>step 100</button>
+  <button id="btn-halt" disabled>run to halt</button>
+  <input id="poke-addr" placeholder="0x0000" title="poke address" disabled>
+  <input id="poke-val" placeholder="FF" title="poke value" disabled>
+  <button id="btn-poke" disabled>poke</button>
+  <span id="stepcount" class="hint"></span>
+</div>
+
+<div id="grid">
+  <div class="panel"><h2>Registers</h2><div id="regs"></div></div>
+  <div class="panel"><h2>Memory</h2><div id="hex"></div></div>
+  <div>
+    <div class="panel"><h2>Source</h2><div id="source"></div></div>
+    <div class="panel"><h2>Output</h2><div id="console"></div></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script>
+"use strict";
+/* The playground runs the REAL Python emulator via Pyodide - the same
+   isa/ + emulator/ packages the eval uses, fetched straight from the repo.
+   No JS re-implementation exists anywhere; there is nothing to drift. */
+
+const $ = id => document.getElementById(id);
+
+const FILES = [
+  "isa/__init__.py", "isa/modes.py", "isa/ops.py", "isa/table.py",
+  "emulator/__init__.py", "emulator/machine.py", "emulator/memory.py",
+  "programs/__init__.py",
+  "programs/dispatch.json", "programs/mixed.json",
+  "programs/sum5.json", "programs/vector.json",
+];
+
+const GLUE = `
+import json, sys
+sys.path.insert(0, "/llm65")
+from emulator import Machine, Memory
+from isa import CANONICAL, UnknownOpcode
+import programs
+
+M = None
+P = None
+
+def _describe():
+    byte = M.mem.read(M.pc)
+    try:
+        op, mode = CANONICAL.decode(byte, M.pc)
+        return f"{op.mnemonic} {mode.notation}".strip()
+    except UnknownOpcode:
+        return f"?? {byte:02X}"
+
+def load(name):
+    global M, P
+    P = programs.load(name)
+    M = Machine(Memory.from_json(P["image"]))
+    return json.dumps({"source": P.get("source", []),
+                       "description": P.get("description", "")})
+
+def state():
+    return json.dumps({"cpu": M.state(), "memory": M.mem.to_json(),
+                       "output": M.mem.text_output(), "next_op": _describe()})
+
+def step(n):
+    ran, error = 0, None
+    for _ in range(n):
+        if M.halted:
+            break
+        try:
+            M.step()
+        except UnknownOpcode as exc:
+            error = str(exc)
+            break
+        ran += 1
+    return json.dumps({"ran": ran, "error": error, "halted": M.halted})
+
+def poke(addr, value):
+    M.mem.write(addr, value)
+`;
+
+let py = null;
+let steps = 0;
+let prevMem = new Map();
+let source = [];
+
+function parseImage(image) {
+  const mem = new Map();
+  for (const [key, runText] of Object.entries(image)) {
+    let addr = parseInt(key, 16);
+    for (const token of runText.trim().split(/\s+/))
+      mem.set(addr++, parseInt(token, 16));
+  }
+  return mem;
+}
+
+function hex2(v) { return v.toString(16).toUpperCase().padStart(2, "0"); }
+function hex4(v) { return v.toString(16).toUpperCase().padStart(4, "0"); }
+function esc(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+
+function render() {
+  const state = JSON.parse(py.runPython("state()"));
+  const mem = parseImage(state.memory);
+  const changed = new Set();
+  for (const [addr, value] of mem)
+    if (prevMem.get(addr) !== value) changed.add(addr);
+  prevMem = mem;
+
+  // registers
+  const cpu = state.cpu;
+  let html = "<table class='regs'>";
+  for (const [label, value] of [["PC", cpu.pc], ["A", cpu.a], ["X", cpu.x],
+                                ["Y", cpu.y], ["SP", cpu.sp]])
+    html += `<tr><td>${label}</td><td>${esc(value)}</td></tr>`;
+  html += "</table><div class='flags'>";
+  for (const flag of ["n", "z", "c", "v"])
+    html += `<span class="flag ${cpu.flags[flag] ? "on" : ""}">` +
+            `${flag.toUpperCase()}</span>`;
+  html += "</div>";
+  if (cpu.halted)
+    html += `<div style="margin-top:6px"><span class="pill">halted</span></div>`;
+  $("regs").innerHTML = html;
+
+  // hex dump
+  const pc = parseInt(cpu.pc, 16);
+  const addrs = [...new Set([...mem.keys(), pc])].sort((a, b) => a - b);
+  const regions = [];
+  for (const addr of addrs) {
+    const last = regions[regions.length - 1];
+    if (last && addr - last.end <= 32) last.end = addr;
+    else regions.push({ start: addr, end: addr });
+  }
+  let hexHtml = "";
+  for (const region of regions) {
+    const start = region.start & ~0xF, end = region.end | 0xF;
+    hexHtml += `<div class="region"><div class="rlabel">` +
+               `0x${hex4(start)} - 0x${hex4(end)}</div>`;
+    for (let row = start; row <= end; row += 16) {
+      let cells = "";
+      for (let addr = row; addr < row + 16; addr++) {
+        const value = mem.get(addr) ?? 0;
+        let cls = value === 0 ? "z" : "";
+        if (changed.has(addr)) cls = "wrb";
+        if (addr === pc) cls = "pcb";
+        cells += `<b class="${cls}">${hex2(value)}</b> `;
+      }
+      hexHtml += `<div class="row"><span class="addr">${hex4(row)}</span>  ${cells}</div>`;
+    }
+    hexHtml += "</div>";
+  }
+  $("hex").innerHTML = hexHtml;
+
+  // source + output + counters
+  let srcHtml = "", curLine = null;
+  source.forEach((line, i) => {
+    const match = /^([0-9A-Fa-f]{4})\b/.exec(line.trim());
+    const isCur = match && parseInt(match[1], 16) === pc;
+    if (isCur) curLine = i;
+    srcHtml += `<div class="line ${isCur ? "cur" : ""}">${esc(line)}</div>`;
+  });
+  $("source").innerHTML = srcHtml;
+  if (curLine !== null)
+    $("source").children[curLine].scrollIntoView({ block: "nearest" });
+  $("console").textContent = state.output;
+  $("stepcount").textContent =
+    `${steps} steps, next: ${state.next_op}` + (cpu.halted ? " (halted)" : "");
+}
+
+function reset() {
+  const name = $("program").value;
+  const info = JSON.parse(py.runPython(`load(${JSON.stringify(name)})`));
+  source = info.source;
+  steps = 0;
+  prevMem = new Map();
+  render();
+  prevMem = parseImage(JSON.parse(py.runPython("state()")).memory);
+  setStatus(info.description || name);
+}
+
+function doStep(n) {
+  const result = JSON.parse(py.runPython(`step(${n})`));
+  steps += result.ran;
+  render();
+  if (result.error) setStatus(`stopped: ${result.error}`);
+}
+
+function setStatus(text) { $("status").textContent = text; }
+
+async function boot() {
+  try {
+    py = await loadPyodide();
+    setStatus("fetching llm65 sources…");
+    py.FS.mkdirTree("/llm65/isa");
+    py.FS.mkdirTree("/llm65/emulator");
+    py.FS.mkdirTree("/llm65/programs");
+    for (const file of FILES) {
+      const response = await fetch(`../${file}`, { cache: "no-store" });
+      if (!response.ok) throw new Error(`fetch ${file}: ${response.status}`);
+      py.FS.writeFile(`/llm65/${file}`, await response.text());
+    }
+    py.runPython(GLUE);
+    const names = py.runPython(
+      "import json, programs; json.dumps(programs.names())");
+    for (const name of JSON.parse(names))
+      $("program").add(new Option(name, name));
+    for (const id of ["program", "btn-reset", "btn-step", "btn-step100",
+                      "btn-halt", "poke-addr", "poke-val", "btn-poke"])
+      $(id).disabled = false;
+    $("program").value = "sum5";
+    reset();
+  } catch (error) {
+    setStatus(`boot failed: ${error.message} - serve the repo root ` +
+              `(python -m runner.server) so ../isa etc. resolve`);
+  }
+}
+
+$("program").onchange = reset;
+$("btn-reset").onclick = reset;
+$("btn-step").onclick = () => doStep(1);
+$("btn-step100").onclick = () => doStep(100);
+$("btn-halt").onclick = () => doStep(100000);
+$("btn-poke").onclick = () => {
+  const addr = parseInt($("poke-addr").value, 16);
+  const value = parseInt($("poke-val").value, 16);
+  if (Number.isNaN(addr) || Number.isNaN(value))
+    return setStatus("poke needs hex addr and value");
+  py.runPython(`poke(${addr & 0xFFFF}, ${value & 0xFF})`);
+  render();
+};
+document.addEventListener("keydown", event => {
+  if (event.target.tagName === "INPUT") return;
+  if (event.key === "ArrowRight" && !$("btn-step").disabled) {
+    doStep(1); event.preventDefault();
+  }
+});
+
+boot();
+</script>
+</body>
+</html>

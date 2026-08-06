@@ -1,0 +1,221 @@
+# llm65
+
+*Fetch, decode, prompt.*
+
+An LLM as the CPU. A markdown spec defines a machine, `cpu.json` and
+`memory.json` hold its state, and the model is asked to execute **exactly one
+instruction** and return the new state. The harness writes that back and calls
+again, one fresh session per instruction. State lives on disk, never in the
+model's context.
+
+That single-stepping is the point. Because every tick is externally visible, a
+reference emulator can grade each one, which turns "LLM pretends to be a
+computer" from a party trick into a measurable eval.
+
+## The experiment
+
+The canonical ISA is a real 6502 subset, so the model has memorised it. A
+permuted variant keeps the semantics but scrambles the opcode bytes and
+mnemonics, forcing the model to actually read the table. **The accuracy gap
+between the two is the memorisation measurement.**
+
+## The loop
+
+One instruction, one API call, one fresh session.
+
+```
+  spec.md   +   memory.json  +  cpu.json  +  "execute exactly one instruction"
+     |                    |            |
+  static,           changes every step
+  caches                  |            |
+     +--------------------+------------+
+                          v
+                      [ model ]
+                          |
+                          v
+            { "writes": {...}, "cpu": {...} }
+                          |
+     harness applies the writes, saves the state, calls again
+```
+
+The model never sees a conversation. It gets one state, returns the next, and
+the session ends. All continuity lives on disk, which is exactly what makes
+each step independently gradeable.
+
+It returns a **write delta** rather than the whole memory, since almost every
+instruction writes zero or one bytes:
+
+```json
+{
+  "writes": [ { "addr": "0x0000", "value": "0F" } ],
+  "cpu": { "pc": "0x060D", "a": "0x0F", "x": "0x00", "y": "0x00",
+           "sp": "0xFF", "flags": {"n":0,"z":0,"c":0,"v":0},
+           "halted": false }
+}
+```
+
+Echoing all of memory back would measure transcription fidelity on untouched
+bytes instead of execution. The response is pinned to this schema with the
+API's structured outputs, so format failures are nearly impossible and stop
+polluting the execution metric. The schema also has no room to express two
+instructions, which enforces the one-step rule better than prose does.
+
+**Grading** makes two comparisons per step. Against the golden trace, which
+gives steps-to-first-divergence. And against a shadow emulator stepped from
+the model's *own* current state, which asks whether this particular transition
+was correct given whatever it is actually holding. The second keeps producing
+data after the first mistake, so a single free run scores every step and
+buckets the results by opcode.
+
+A run ends on `halted`, a step budget, `pc` leaving a sane range, or several
+consecutive unparseable responses. Format failures are counted separately, so
+retries can never inflate execution accuracy.
+
+## Layout
+
+```
+isa/         source of truth: opcode table, addressing modes, semantics
+emulator/    reference machine, ground truth for grading
+spec/        renders an ISA into the markdown the model reads
+programs/    benchmark programs, with expectations
+runner/      the AI loop: backends, free-run driver, shadow judge, server
+viewer/      trace viewer + Pyodide playground (static, no build chain)
+tests/       machine tests + differential tests against py65
+```
+
+`isa/` depends on nothing. `emulator/` and `spec/` both read it and never each
+other, so a disagreement between the document and the machine is meaningful
+rather than a shared bug. `runner/` is the only package allowed to depend on
+both.
+
+## Use
+
+```bash
+pip install -e ".[runner,dev]"
+
+python -m spec.render > spec.md          # the prompt prefix
+python -m runner vector --backend oracle # harness self-test, no API calls
+python -m runner vector                  # the real thing (needs ANTHROPIC_API_KEY)
+python -m runner sum5 --effort low       # tune the model's reasoning depth
+```
+
+Each run writes `results/<stamp>-<program>-<backend>/steps.jsonl` and
+`report.json`. The `oracle` backend is the emulator wearing the model's
+interface (must score 100%); `flaky` corrupts it on a seeded schedule to
+prove the judge catches errors.
+
+```python
+from emulator import Machine, Memory
+
+m = Machine(Memory.from_json({"0x0600": "A9 41 8D 01 F0 00"}))
+m.run()
+m.mem.text_output()      # 'A'
+m.state()                # {'pc': '0x0606', 'a': '0x41', ...}
+```
+
+## The machine
+
+73 opcodes, 42 mnemonics. Registers `A`, `X`, `Y`, `SP`, `pc`; flags `N`, `Z`,
+`C`, `V`. Addressing: `imm`, `zp`, `zp,X`, `abs`, `abs,X`, `abs,Y`, `(abs)`,
+`(zp),Y`, accumulator, implied, relative.
+
+Memory is a sparse 16-bit space serialised as hex runs, where unlisted
+addresses read `0x00`:
+
+```json
+{"0x0600": "A2 00 A9 00 85 00 A5 00 20 18 06 85 00 E8 E0 05",
+ "0x1000": "01 02 03 04 05"}
+```
+
+Runs swallow gaps of up to four zero bytes rather than split, because a JSON
+key costs about twelve characters and a byte costs three. Without that, every
+`00` operand byte fragments a program into one key per instruction.
+
+Writing to `0xF001` also appends the byte to an output stream, which is how a
+program produces visible output.
+
+### Deliberate deviations from real 6502 hardware
+
+All of these are stated in the rendered spec:
+
+- `BRK` halts. It pushes nothing and uses no vector.
+- No decimal mode. `ADC`/`SBC` are always binary.
+- Only `N`, `Z`, `C`, `V` exist. No `I`, `D` or `B`, and no `PHP`/`PLP`.
+- No cycle counting, no interrupts.
+
+The `JMP (abs)` page-boundary bug, where `JMP ($10FF)` takes its high byte
+from `$1000` rather than `$1100`, is **kept faithfully** and documented. It is
+one of the better discriminators available: a model reciting 6502 from memory
+and a model reading the spec should both honour it, but under a permuted
+variant only one of them still can.
+
+## Interpreters run on it
+
+The machine can host a fetch-decode-execute loop, which `programs/dispatch`
+demonstrates in 53 steps. There is no `(zp,X)` mode for an indexed jump table,
+so dispatch uses the RTS trick: push handler-minus-one, high byte then low,
+and `RTS` "returns" into the handler, whose own `RTS` unwinds the `JSR` back
+to the fetch loop. That costs about 18 host instructions per guest operation
+with a lean dispatcher, or 30 to 60 with a real 16-bit guest program counter.
+
+Since one host instruction is one API call, a 6502-in-6502 is capable but
+pointless at this clock speed. The value is as a benchmark rung: an
+interpreter loop concentrates indexed loads, stack discipline and the `RTS`
+plus-one convention into very few steps, which is a harder test per token than
+a long loop repeating three instructions.
+
+## Programs
+
+| program | steps | stresses |
+|---|---|---|
+| `vector` | 10 | `JMP (abs)` page-boundary bug, in isolation |
+| `sum5` | 51 | counted loop, `JSR`/`RTS`, `abs,X` |
+| `dispatch` | 53 | interpreter loop, RTS jump table, output port |
+| `mixed` | 322 | `zp,X` wrapping, `(zp),Y`, rotates through carry, stack |
+
+Each is one JSON file holding its description, assembly listing, assembled
+bytes, and an `expect` block that the test suite enforces. The listing and the
+bytes are hand-assembled for now; once `asm/` exists it will assemble the
+listing and the two must agree, making every program here a test case for the
+assembler.
+
+## Viewer
+
+```bash
+python -m runner.server        # http://localhost:6502/viewer/
+```
+
+`viewer/index.html` plays back any run: hex dump with write highlighting,
+registers, source listing, output console, and a green/red verdict timeline
+with side-by-side claimed-vs-expected on every wrong step. No emulation
+happens in the browser - a run is its start image plus logged deltas, and
+scrubbing is just folding writes. Three ways in:
+
+- **Playback**: drag a run's `meta.json` + `steps.jsonl` onto the page, or
+  fetch by path. Two demo runs ship in `viewer/demo/`.
+- **Follow**: check *follow* while a batch run is writing its directory and
+  the page tails it live.
+- **Live session**: when served by `runner.server`, the *live session* bar
+  drives a Session interactively - with the claude backend, every press of
+  Step costs exactly one API call. Poke bytes, reset, run to end.
+
+`viewer/playground.html` runs the **real Python emulator** in the browser
+via Pyodide - the same `isa/` + `emulator/` packages, fetched from the repo,
+no JS re-implementation to drift. Pick a program, step, run to halt, poke
+memory.
+
+## Tests
+
+```bash
+python tests/test_machine.py         # self-contained, no dependencies
+python tests/test_vs_py65.py         # differential, needs pip install -e ".[dev]"
+```
+
+The reference machine is checked against
+[py65](https://github.com/mnaberez/py65), an independently written 6502
+emulator: every opcode fuzzed from random states, every program run in
+lockstep, and each program's declared `expect` block enforced.
+
+This is a regression net rather than the project's correctness story. py65
+only knows canonical 6502, so it can say nothing about a permuted variant.
+That job belongs to the variant-equivalence test, once `variant.py` exists.
