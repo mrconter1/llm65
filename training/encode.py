@@ -40,8 +40,9 @@ VOCAB = 260
 PAGE_SIZE = 256
 
 #: How many distinct pages the model sees. Our programs touch at most five
-#: (zero page, stack, code, data, output); eight leaves headroom.
-MAX_PAGES = 8
+#: (zero page, stack, code, data, output). Every unused page is pure padding
+#: on a sequence that dominates the compute cost, so this is sized tight.
+MAX_PAGES = 5
 
 #: Register block: pc_hi, pc_lo, a, x, y, sp, n, z, c, v, halted.
 N_REGS = 11

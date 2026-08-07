@@ -60,8 +60,10 @@ def evaluate(model, device, rng_seed: int = 1234, batches: int = 8,
             chunk = batch(batch_size, rng)
             tensors = [torch.from_numpy(a.astype(np.int64)).to(device)
                        for a in chunk]
-            logits = model(*tensors[:4])
-            _, accuracy, per_head = model.loss(logits, tensors[4])
+            with torch.autocast("cuda", dtype=torch.bfloat16,
+                                enabled=(device.type == "cuda")):
+                logits = model(*tensors[:4])
+                _, accuracy, per_head = model.loss(logits, tensors[4])
             exact += accuracy.item()
             head_hits = per_head if head_hits is None else head_hits + per_head
             seen += 1
@@ -82,6 +84,8 @@ def main() -> int:
                         help="train on N fixed examples - pipeline sanity check")
     parser.add_argument("--no-tie", action="store_true",
                         help="ablation: untie address and value embeddings")
+    parser.add_argument("--no-bits", action="store_true",
+                        help="ablation: drop bit-decomposition features")
     parser.add_argument("--out", type=Path, default=Path("checkpoints"))
     parser.add_argument("--device", default=None)
     args = parser.parse_args()
@@ -90,9 +94,11 @@ def main() -> int:
                           ("cuda" if torch.cuda.is_available() else "cpu"))
     config = Config.tier(args.tier)
     config.tie_addresses = not args.no_tie
+    config.bit_features = not args.no_bits
     model = Executor(config).to(device)
     print(f"tier {args.tier}: {model.parameter_count()/1e6:.2f}M params "
-          f"on {device}, tied={config.tie_addresses}", flush=True)
+          f"on {device}, tied={config.tie_addresses}, "
+          f"bits={config.bit_features}", flush=True)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr,
                                   weight_decay=0.01, betas=(0.9, 0.95))
@@ -122,8 +128,10 @@ def main() -> int:
         chunk = next(loader)
         if not args.overfit:
             chunk = to_device(chunk, device)
-        logits = model(*chunk[:4])
-        loss, accuracy, _ = model.loss(logits, chunk[4])
+        with torch.autocast("cuda", dtype=torch.bfloat16,
+                            enabled=(device.type == "cuda")):
+            logits = model(*chunk[:4])
+            loss, accuracy, _ = model.loss(logits, chunk[4])
 
         optimizer.zero_grad(set_to_none=True)
         loss.backward()

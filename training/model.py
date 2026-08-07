@@ -35,6 +35,9 @@ class Config:
     d_ff_mult: int = 4
     dropout: float = 0.0          # infinite data: regularisation is pointless
     tie_addresses: bool = True
+    # Default False so pre-bit-feature checkpoints load; train.py turns it on
+    # for new runs.
+    bit_features: bool = False
 
     @staticmethod
     def tier(level: int) -> "Config":
@@ -43,6 +46,39 @@ class Config:
             1: Config(layers=8, d_model=256, heads=8),
             2: Config(layers=12, d_model=512, heads=8),
         }[level]
+
+
+class ByteEmbedding(nn.Module):
+    """Byte embedding with fixed bit-decomposition features added.
+
+    Plain embeddings make 0x42 and 0x43 unrelated random vectors, so numeric
+    relations - successor, carry, bitwise ops - must be learned separately
+    for every register and context that needs them. Measured consequence at
+    step 15k of the baseline: pc_lo (incremented in every example) reached
+    0.77 while INX (the same +1, seen 72x less often) sat at exactly 0.00.
+
+    The fix is a shared coordinate system: every byte token also carries its
+    8 bits through a learned projection, so one adder or XOR circuit can
+    serve pc, X, Y and the ALU alike. Special tokens carry zero bits; their
+    identity stays in the lookup table.
+    """
+
+    def __init__(self, vocab: int, d_model: int):
+        super().__init__()
+        self.table = nn.Embedding(vocab, d_model)
+        bits = torch.zeros(vocab, 8)
+        values = torch.arange(256)
+        for bit in range(8):
+            bits[:256, bit] = (values >> bit) & 1
+        self.register_buffer("bits", bits)
+        self.bit_proj = nn.Linear(8, d_model, bias=False)
+
+    @property
+    def weight(self):
+        return self.table.weight
+
+    def forward(self, ids):
+        return self.table(ids) + self.bit_proj(self.bits[ids])
 
 
 class Block(nn.Module):
@@ -73,7 +109,9 @@ class Executor(nn.Module):
         super().__init__()
         self.cfg = cfg
 
-        self.value_emb = nn.Embedding(VOCAB, cfg.d_model)
+        self.value_emb = (ByteEmbedding(VOCAB, cfg.d_model)
+                          if cfg.bit_features
+                          else nn.Embedding(VOCAB, cfg.d_model))
         if cfg.tie_addresses:
             # page/offset share the value table: address arithmetic and byte
             # values live in one space, so pointer matching starts easy
