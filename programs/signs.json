@@ -1,0 +1,34 @@
+{
+  "name": "signs",
+  "description": "Signed-arithmetic gauntlet printing 'V-!': 0x50+0x50 overflows (V=1, N=1) so BPL falls through to print 'V'; 0x30-0x40 borrows (C=0) so BCS falls through to print '-'; 0xD0+0x90 carries (C=1, V=1) so BCC falls through to print '!'. Every ADC/SBC exercises the V flag the judge grades but the program cannot observe.",
+  "expect": {
+    "steps": 19,
+    "output": "V-!"
+  },
+  "source": [
+    "0600            CLC",
+    "0601            LDA #$50",
+    "0603            ADC #$50       ; 0xA0, V=1 N=1 C=0",
+    "0605            BPL SKIP1      ; not taken",
+    "0607            LDA #$56       ; 'V'",
+    "0609            STA $F001",
+    "060C  SKIP1:    SEC",
+    "060D            LDA #$30",
+    "060F            SBC #$40       ; 0xF0, C=0 borrow, V=0",
+    "0611            BCS SKIP2      ; not taken",
+    "0613            LDA #$2D       ; '-'",
+    "0615            STA $F001",
+    "0618  SKIP2:    CLC",
+    "0619            LDA #$D0",
+    "061B            ADC #$90       ; 0x60, C=1 V=1 N=0",
+    "061D            BCC SKIP3      ; not taken",
+    "061F            LDA #$21       ; '!'",
+    "0621            STA $F001",
+    "0624  SKIP3:    BRK"
+  ],
+  "image": {
+    "0x0600": "18 A9 50 69 50 10 05 A9 56 8D 01 F0 38 A9 30 E9",
+    "0x0610": "40 B0 05 A9 2D 8D 01 F0 18 A9 D0 69 90 90 05 A9",
+    "0x0620": "21 8D 01 F0 00"
+  }
+}

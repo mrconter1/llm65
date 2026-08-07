@@ -1,0 +1,30 @@
+{
+  "name": "hej",
+  "description": "Copies the string 'HEJ!' from 0x1000 to 0x0200 through a zero-page pointer with STA (zp),Y, then prints it back with an abs,X loop. Covers (zp),Y stores, abs,Y loads, both index registers, and CPX/CPY loop guards.",
+  "expect": {
+    "steps": 43,
+    "output": "HEJ!",
+    "memory": {"0x0200": "48", "0x0201": "45", "0x0202": "4A", "0x0203": "21"}
+  },
+  "source": [
+    "0600            LDY #$00",
+    "0602  COPY:     LDA $1000,Y    ; read source byte",
+    "0605            STA ($10),Y    ; pointer at 0x10/0x11 -> 0x0200",
+    "0607            INY",
+    "0608            CPY #$04",
+    "060A            BNE COPY",
+    "060C            LDX #$00",
+    "060E  PRINT:    LDA $0200,X",
+    "0611            STA $F001",
+    "0614            INX",
+    "0615            CPX #$04",
+    "0617            BNE PRINT",
+    "0619            BRK"
+  ],
+  "image": {
+    "0x0600": "A0 00 B9 00 10 91 10 C8 C0 04 D0 F6 A2 00 BD 00",
+    "0x0610": "02 8D 01 F0 E8 E0 04 D0 F5 00",
+    "0x0010": "00 02",
+    "0x1000": "48 45 4A 21"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "name": "logic",
+  "description": "Builds and prints 'OK' purely from bit operations, then runs the accumulator through every shift and rotate. Covers ASL/LSR/ROL/ROR in accumulator mode with carry chaining, plus AND/ORA/EOR. Leaves 0x05 at 0x0000 as a checksum.",
+  "expect": {
+    "steps": 12,
+    "output": "OK",
+    "memory": {"0x0000": "05"}
+  },
+  "source": [
+    "0600            LDA #$27",
+    "0602            ASL A          ; 0x4E, C=0",
+    "0603            ORA #$01       ; 0x4F 'O'",
+    "0605            STA $F001",
+    "0608            EOR #$04       ; 0x4B 'K'",
+    "060A            STA $F001",
+    "060D            LSR A          ; 0x25, C=1",
+    "060E            ROL A          ; carry back in: 0x4B, C=0",
+    "060F            AND #$0F       ; 0x0B",
+    "0611            ROR A          ; 0x05, C=1",
+    "0612            STA $00",
+    "0614            BRK"
+  ],
+  "image": {
+    "0x0600": "A9 27 0A 09 01 8D 01 F0 49 04 8D 01 F0 4A 2A 29",
+    "0x0610": "0F 6A 85 00 00"
+  }
+}

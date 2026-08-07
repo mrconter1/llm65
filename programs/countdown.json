@@ -1,0 +1,21 @@
+{
+  "name": "countdown",
+  "description": "Prints '321' by counting Y down through a loop: transfer Y to A, add ASCII '0', print, decrement, branch. Covers TYA, DEY, a taken BNE, and ADC on a clean carry every iteration.",
+  "expect": {
+    "steps": 20,
+    "output": "321"
+  },
+  "source": [
+    "0600            LDY #$03",
+    "0602  LOOP:     TYA",
+    "0603            CLC",
+    "0604            ADC #$30       ; digit -> ASCII",
+    "0606            STA $F001",
+    "0609            DEY",
+    "060A            BNE LOOP",
+    "060C            BRK"
+  ],
+  "image": {
+    "0x0600": "A0 03 98 18 69 30 8D 01 F0 88 D0 F6 00"
+  }
+}

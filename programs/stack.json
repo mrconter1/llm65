@@ -1,0 +1,26 @@
+{
+  "name": "stack",
+  "description": "Pushes 'A', 'B', 'C' then pops and prints them - LIFO order makes the output 'CBA', so any stack-direction or SP-bookkeeping error changes the visible result. Covers PHA/PLA pairing, DEX loop control, and SP returning to 0xFF.",
+  "expect": {
+    "steps": 20,
+    "output": "CBA"
+  },
+  "source": [
+    "0600            LDA #$41       ; 'A'",
+    "0602            PHA",
+    "0603            LDA #$42       ; 'B'",
+    "0605            PHA",
+    "0606            LDA #$43       ; 'C'",
+    "0608            PHA",
+    "0609            LDX #$03",
+    "060B  POP:      PLA",
+    "060C            STA $F001",
+    "060F            DEX",
+    "0610            BNE POP",
+    "0612            BRK"
+  ],
+  "image": {
+    "0x0600": "A9 41 48 A9 42 48 A9 43 48 A2 03 68 8D 01 F0 CA",
+    "0x0610": "D0 F9 00"
+  }
+}
