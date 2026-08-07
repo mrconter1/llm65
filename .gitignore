@@ -1,3 +1,6 @@
+# secrets - the API key lives here, loaded by runner at startup
+.env
+
 # run artifacts - every run writes steps.jsonl + report.json here
 results/
 
@@ -8,3 +11,6 @@ __pycache__/
 
 # generated - `python -m spec.render > spec.md`
 /spec.md
+
+# trained model weights - regenerate with training/train.py
+checkpoints/

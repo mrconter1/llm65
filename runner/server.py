@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,6 +22,7 @@ import programs
 from spec.render import render
 
 from .backends import ClaudeBackend, FlakyOracle, OracleBackend
+from .env import load_env
 from .session import Session
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -103,6 +105,16 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/viewer/")
             self.end_headers()
             return
+        if self.path == "/favicon.ico":
+            icon = REPO_ROOT / "viewer" / "favicon.png"
+            if icon.is_file():
+                body = icon.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
         super().do_GET()
 
     def do_POST(self):
@@ -110,7 +122,8 @@ class Handler(SimpleHTTPRequestHandler):
             body = self.read_body()
             if self.path == "/api/session":
                 backend = make_backend(body)
-                STATE["session"] = Session(body["program"], backend)
+                STATE["session"] = Session(body["program"], backend,
+                                           judge=body.get("judge", True))
                 return self.send_json(dump(STATE["session"]))
 
             session = STATE["session"]
@@ -140,9 +153,16 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=6502)
     args = parser.parse_args()
 
+    loaded = load_env()
     handler = partial(Handler, directory=str(REPO_ROOT))
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
-    print(f"llm65 server: http://localhost:{args.port}/viewer/")
+    print(f"llm65 server: http://localhost:{args.port}/viewer/", flush=True)
+    if "ANTHROPIC_API_KEY" in os.environ:
+        source = "from .env" if "ANTHROPIC_API_KEY" in loaded else "from environment"
+        print(f"claude backend: API key found ({source})", flush=True)
+    else:
+        print("claude backend: no ANTHROPIC_API_KEY (.env or env var) - "
+              "oracle/flaky only", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

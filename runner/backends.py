@@ -100,7 +100,11 @@ class ClaudeBackend:
         import anthropic
 
         self._anthropic = anthropic
-        self._client = anthropic.Anthropic()
+        # a step is normally seconds; the SDK default of 10 minutes per
+        # attempt turns one hung request into a half-hour silent stall.
+        # 180s still leaves room for a genuinely long think, and a timeout
+        # surfaces as a format-failure retry instead of a hang.
+        self._client = anthropic.Anthropic(timeout=180.0, max_retries=2)
         self._system = [{
             "type": "text",
             "text": spec + TASK,

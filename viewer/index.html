@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="favicon.png">
 <title>llm65 trace viewer</title>
 </head>
 <body>
@@ -170,6 +171,8 @@
     <option>low</option><option>medium</option><option>high</option>
     <option>xhigh</option><option>max</option>
   </select>
+  <label class="chk"><input type="checkbox" id="live-judge" checked> judge</label>
+  <span class="q" title="Checked: the emulator grades every step and the run ends if the model wanders onto a byte the reference cannot decode. Unchecked: model only - no grading, no golden trace, the model's claims simply become the machine; the run ends only on halt, format failure or budget.">?</span>
   <button id="live-start">start</button>
   <div class="sep"></div>
   <button id="live-step">step</button>
@@ -366,12 +369,16 @@ function renderJudge(record) {
     return;
   }
   let html = `<dl><dt>op</dt><dd>${esc(record.op || "?")} @ ${esc(record.pc)}</dd>`;
+  if (cur.meta.judged === false)
+    html += `<dt>judge</dt><dd><span class="pill warn">model only</span></dd>`;
   if ("transition_ok" in record)
     html += `<dt>transition</dt><dd><span class="pill ${record.transition_ok ? "ok" : "fail"}">` +
             `${record.transition_ok ? "correct" : "wrong"}</span></dd>`;
   if ("on_golden" in record)
     html += `<dt>golden</dt><dd><span class="pill ${record.on_golden ? "ok" : ""}">` +
             `${record.on_golden ? "on trace" : "diverged"}</span></dd>`;
+  if (record.ms !== undefined)
+    html += `<dt>time</dt><dd>${(record.ms / 1000).toFixed(1)}s</dd>`;
   if (record.usage)
     html += `<dt>tokens</dt><dd>${record.usage.output} out, ` +
             `${record.usage.cache_read} cached</dd>`;
@@ -576,21 +583,29 @@ document.addEventListener("drop", event => {
 /* ---------- loading: fetch + follow ---------- */
 
 async function fetchRun(path) {
-  const base = path.replace(/\/$/, "");
-  const meta = await (await fetch(`${base}/meta.json`,
-                                  { cache: "no-store" })).json();
-  const text = await (await fetch(`${base}/steps.jsonl`,
-                                  { cache: "no-store" })).text();
+  // resolve relative to the page first, then the server root - the page
+  // lives at /viewer/ but run paths like results/... live at the root
+  let base = path.replace(/\/$/, "");
+  let response = await fetch(`${base}/meta.json`, { cache: "no-store" });
+  if (!response.ok && !/^(https?:)?\//.test(base)) {
+    base = "/" + base;
+    response = await fetch(`${base}/meta.json`, { cache: "no-store" });
+  }
+  if (!response.ok) throw new Error(`meta.json ${response.status}`);
+  const meta = await response.json();
+  const steps = await fetch(`${base}/steps.jsonl`, { cache: "no-store" });
+  if (!steps.ok) throw new Error(`steps.jsonl ${steps.status}`);
+  const text = await steps.text();
   const records = text.split("\n").filter(Boolean).map(JSON.parse);
-  return { meta, records };
+  return { meta, records, base };
 }
 
 $("btn-fetch").onclick = async () => {
   const path = $("fetch-path").value.trim();
   if (!path) return;
   try {
-    const { meta, records } = await fetchRun(path);
-    loadRun(`${meta.program.name}-${meta.backend}`, meta, records, path);
+    const { meta, records, base } = await fetchRun(path);
+    loadRun(`${meta.program.name}-${meta.backend}`, meta, records, base);
     setStatus(`fetched ${path}: ${records.length} steps`);
   } catch (error) { setStatus(`fetch failed: ${error.message}`); }
 };
@@ -602,10 +617,10 @@ $("chk-follow").onchange = event => {
     const path = $("fetch-path").value.trim();
     if (!path) return;
     try {
-      const { meta, records } = await fetchRun(path);
+      const { meta, records, base } = await fetchRun(path);
       const name = `${meta.program.name}-${meta.backend}`;
       const atEnd = !cur || idx >= cur.records.length - 1;
-      loadRunQuiet(name, meta, records, path);
+      loadRunQuiet(name, meta, records, base);
       if (atEnd) go(Infinity); else render();
     } catch (error) { /* keep polling */ }
   }, 1000);
@@ -674,10 +689,10 @@ async function refreshRuns() {
 
 async function openServerRun(path) {
   $("fetch-path").value = path;
-  const { meta, records } = await fetchRun(path);
-  loadRun(`${meta.program.name}-${meta.backend}`, meta, records, path);
+  const { meta, records, base } = await fetchRun(path);
+  loadRun(`${meta.program.name}-${meta.backend}`, meta, records, base);
   let done = true;
-  try { done = (await fetch(`${path}/report.json`, { cache: "no-store" })).ok; }
+  try { done = (await fetch(`${base}/report.json`, { cache: "no-store" })).ok; }
   catch (error) { done = false; }
   const follow = $("chk-follow");
   if (!done && !follow.checked) {
@@ -717,6 +732,7 @@ $("live-start").onclick = async () => {
     backend: $("live-backend").value,
     model: $("live-model").value,
     effort: $("live-effort").value || null,
+    judge: $("live-judge").checked,
   };
   try { showDump(await api("session", body)); }
   catch (error) { setStatus(`start failed: ${error.message}`); }
