@@ -47,6 +47,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="training.diagnose")
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("--per-opcode", type=int, default=64)
+    parser.add_argument("--save", type=Path, default=None,
+                        help="write the table as JSON for the dashboard")
     parser.add_argument("--device", default=None)
     args = parser.parse_args()
 
@@ -80,6 +82,14 @@ def main() -> int:
     print(f"{'instruction':16} exact")
     for label, exact in sorted(rows, key=lambda r: r[1]):
         print(f"{label:16} {exact:5.2f}")
+
+    if args.save:
+        import json
+        args.save.parent.mkdir(parents=True, exist_ok=True)
+        args.save.write_text(json.dumps(
+            [{"instruction": label, "exact": exact} for label, exact in rows],
+            indent=1), encoding="utf-8")
+        print(f"\nwrote {args.save}")
 
     print("\nbest/worst mnemonics (mean over modes):")
     means = sorted((sum(v) / len(v), k) for k, v in by_mnemonic.items())

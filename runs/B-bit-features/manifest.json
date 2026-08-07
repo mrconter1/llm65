@@ -1,0 +1,30 @@
+{
+  "name": "B-bit-features",
+  "started": "2026-08-07T14:39:39",
+  "status": "running",
+  "params": 1889296,
+  "config": {
+    "layers": 6,
+    "d_model": 128,
+    "heads": 4,
+    "d_ff_mult": 4,
+    "dropout": 0.0,
+    "tie_addresses": true,
+    "bit_features": true
+  },
+  "hyper": {
+    "tier": 0,
+    "steps": 30000,
+    "batch_size": 128,
+    "lr": 0.0006,
+    "warmup": 500,
+    "workers": 24
+  },
+  "notes": "Arm B: identical recipe to A, one change - each byte token also carries its 8-bit decomposition through a learned projection, giving a shared numeric coordinate system so one adder/XOR circuit can serve pc, X, Y and the ALU alike. Slightly FEWER params than A (1.89M vs 1.99M). Success criterion: column a un-stalls and INX/DEX/LDA lift off zero.",
+  "sequence_tokens": 1291,
+  "git": null,
+  "gpu": "NVIDIA GeForce RTX 5070",
+  "host": "5870b35fdd38",
+  "best_exact": 0.00390625,
+  "steps_done": 500
+}

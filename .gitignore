@@ -14,3 +14,9 @@ __pycache__/
 
 # trained model weights - regenerate with training/train.py
 checkpoints/
+
+# upload bundle for remote training boxes
+llm65-training.tar.gz
+
+# trained weights - large, regenerate from the recipe in the manifest
+runs/*/model.pt

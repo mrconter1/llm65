@@ -21,6 +21,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, IterableDataset
 
+from . import runs
 from .encode import HEADS
 from .gendata import batch
 from .model import Config, Executor
@@ -86,6 +87,11 @@ def main() -> int:
                         help="ablation: untie address and value embeddings")
     parser.add_argument("--no-bits", action="store_true",
                         help="ablation: drop bit-decomposition features")
+    parser.add_argument("--name", default=None,
+                        help="run name; creates runs/<name>/ with manifest, "
+                             "metrics and weights")
+    parser.add_argument("--notes", default="",
+                        help="free text recorded in the run manifest")
     parser.add_argument("--out", type=Path, default=Path("checkpoints"))
     parser.add_argument("--device", default=None)
     args = parser.parse_args()
@@ -118,6 +124,8 @@ def main() -> int:
                                  pin_memory=(device.type == "cuda"),
                                  persistent_workers=args.workers > 0))
 
+    if args.name:
+        args.out = runs.start(args.name, config, args, model.parameter_count())
     args.out.mkdir(parents=True, exist_ok=True)
     metrics_path = args.out / "metrics.jsonl"
     metrics = metrics_path.open("a", encoding="utf-8")
@@ -160,16 +168,26 @@ def main() -> int:
                 torch.save({"config": config.__dict__,
                             "model": model.state_dict(),
                             "step": step, "exact": exact},
-                           args.out / f"tier{args.tier}.pt")
+                           args.out / ("model.pt" if args.name
+                                       else f"tier{args.tier}.pt"))
+            if args.name:
+                manifest = runs.read_manifest(args.out)
+                manifest.update({"best_exact": best, "steps_done": step})
+                runs.write_manifest(args.out, manifest)
 
     if args.overfit:
         exact = accuracy.item()
         print(f"\noverfit {args.overfit} examples -> train exact match "
               f"{exact:.3f} ({'PASS' if exact > 0.99 else 'FAIL'})")
     else:
-        torch.save({"config": config.__dict__, "model": model.state_dict(),
-                    "step": args.steps, "exact": best},
-                   args.out / f"tier{args.tier}-final.pt")
+        if args.name:
+            elapsed = time.perf_counter() - started
+            runs.finish(args.out, best, args.steps,
+                        args.steps * args.batch_size / elapsed)
+        else:
+            torch.save({"config": config.__dict__, "model": model.state_dict(),
+                        "step": args.steps, "exact": best},
+                       args.out / f"tier{args.tier}-final.pt")
         print(f"\nbest held-out exact match: {best:.4f}")
     metrics.close()
     return 0

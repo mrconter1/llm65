@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llm65 training runs</title>
+</head>
+<body>
+<style>
+  :root {
+    --ground: #0e100f; --panel: #161a18; --raised: #1c2220; --edge: #262e2a;
+    --ink: #ccd6d0; --dim: #75817a; --faint: #414b46;
+    --ok: #58c46b; --fail: #e05a4e; --wr: #e8b44c; --pc: #5aa7e0;
+    --mono: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: var(--ground); color: var(--ink); }
+  body { font-family: var(--sans); font-size: 13.5px; line-height: 1.55;
+         padding: 22px 26px 40px; max-width: 1500px; margin: 0 auto; }
+
+  h1 { font-family: var(--mono); font-size: 15px; font-weight: 700;
+       letter-spacing: .14em; text-transform: uppercase; color: var(--wr); }
+  h1 span { color: var(--dim); font-weight: 400; }
+  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+           margin-bottom: 18px; }
+  .hint { color: var(--dim); font-size: 12px; }
+
+  #layout { display: grid; grid-template-columns: 260px minmax(0, 1fr);
+            gap: 18px; align-items: start; }
+  @media (max-width: 900px) { #layout { grid-template-columns: 1fr; } }
+
+  .panel { background: var(--panel); border: 1px solid var(--edge);
+           border-radius: 8px; padding: 14px 16px; }
+  .panel + .panel { margin-top: 14px; }
+  .panel h2 { font-family: var(--mono); font-size: 10.5px; font-weight: 600;
+              letter-spacing: .16em; text-transform: uppercase;
+              color: var(--dim); margin-bottom: 12px; }
+
+  .run { display: block; width: 100%; text-align: left; cursor: pointer;
+         background: transparent; border: 1px solid transparent;
+         border-left: 2px solid var(--faint); border-radius: 0 5px 5px 0;
+         color: var(--ink); font: inherit; padding: 8px 11px;
+         margin-bottom: 3px; transition: background .12s, border-color .12s; }
+  .run:hover { background: var(--raised); }
+  .run.on { background: var(--raised); border-left-color: var(--wr); }
+  .run:focus-visible { outline: 2px solid var(--wr); outline-offset: 1px; }
+  .run .name { font-family: var(--mono); font-size: 12.5px; }
+  .run .meta { color: var(--dim); font-size: 11px;
+               font-variant-numeric: tabular-nums; }
+  .run .score { float: right; font-family: var(--mono); color: var(--ok); }
+  .run.running .score { color: var(--wr); }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+           gap: 10px; margin-bottom: 14px; }
+  .stat { background: var(--raised); border: 1px solid var(--edge);
+          border-radius: 6px; padding: 9px 12px; }
+  .stat .label { color: var(--dim); font-size: 10.5px; letter-spacing: .1em;
+                 text-transform: uppercase; }
+  .stat .value { font-family: var(--mono); font-size: 19px; margin-top: 2px;
+                 font-variant-numeric: tabular-nums; }
+
+  dl.spec { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px;
+            font-family: var(--mono); font-size: 12px; }
+  dl.spec dt { color: var(--dim); }
+  dl.spec dd { font-variant-numeric: tabular-nums; }
+  .notes { color: var(--ink); font-size: 12.5px; margin-top: 10px;
+           padding-top: 10px; border-top: 1px solid var(--edge);
+           white-space: pre-wrap; }
+  .notes:empty { display: none; }
+
+  svg { display: block; width: 100%; height: auto; }
+  .axis { stroke: var(--edge); stroke-width: 1; }
+  .grid-line { stroke: var(--edge); stroke-width: 1; stroke-dasharray: 2 4;
+               opacity: .55; }
+  .tick { fill: var(--dim); font-family: var(--mono); font-size: 10px; }
+  .curve { fill: none; stroke-width: 1.8; stroke-linejoin: round; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px;
+            font-family: var(--mono); font-size: 11px; }
+  .legend button { background: none; border: 0; color: var(--dim);
+                   cursor: pointer; padding: 1px 4px; font: inherit;
+                   border-radius: 3px; }
+  .legend button.on { color: var(--ink); }
+  .legend .swatch { display: inline-block; width: 9px; height: 9px;
+                    border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+
+  table { border-collapse: collapse; width: 100%; font-family: var(--mono);
+          font-size: 12px; font-variant-numeric: tabular-nums; }
+  th { text-align: left; color: var(--dim); font-weight: 500; font-size: 10.5px;
+       letter-spacing: .1em; text-transform: uppercase; padding: 0 10px 6px 0; }
+  td { padding: 2px 10px 2px 0; border-top: 1px solid var(--edge); }
+  .bar { height: 9px; border-radius: 2px; background: var(--ok); min-width: 1px; }
+  .bar.mid { background: var(--wr); }
+  .bar.low { background: var(--fail); }
+  .cols2 { column-count: 2; column-gap: 26px; }
+  @media (max-width: 1100px) { .cols2 { column-count: 1; } }
+  .empty { color: var(--dim); font-family: var(--mono); font-size: 12px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<header>
+  <h1>llm65 <span>training runs</span></h1>
+  <span class="hint" id="summary"></span>
+</header>
+
+<div id="layout">
+  <div>
+    <div class="panel">
+      <h2>Runs</h2>
+      <div id="run-list"></div>
+    </div>
+    <div class="panel">
+      <h2>Configuration</h2>
+      <div id="spec"></div>
+    </div>
+  </div>
+
+  <div>
+    <div class="panel">
+      <h2>Exact match &amp; per-head accuracy</h2>
+      <div id="chart"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="panel">
+      <h2>Per-instruction accuracy</h2>
+      <div id="opcodes"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* Static dashboard: every run inlined at build time by training/runs.py.
+   No server, no fetch - open the file and it works. */
+
+const DATA = /*RUNS_DATA*/null;
+const $ = id => document.getElementById(id);
+
+const HEADS = ["pc_hi","pc_lo","a","x","y","sp","n","z","c","v","halted",
+               "w0_hi","w0_lo","w0_val","w1_hi","w1_lo","w1_val"];
+/* exact match plus the heads that actually moved during training - the rest
+   saturate immediately and would just be flat lines at the top */
+const TRACKED = ["exact", "a", "pc_lo", "sp", "x", "n", "w0_val"];
+const COLORS = {
+  exact: "#e8b44c", a: "#e05a4e", pc_lo: "#5aa7e0", sp: "#58c46b",
+  x: "#b07ae0", n: "#e08a4e", w0_val: "#4ec9b0",
+};
+
+let runs = (DATA && DATA.runs) || [];
+let current = runs[0] || null;
+let visible = new Set(TRACKED);
+
+/* ---------- run list ---------- */
+
+function renderRuns() {
+  const list = $("run-list");
+  list.innerHTML = "";
+  if (!runs.length) {
+    list.innerHTML = `<div class="empty">no runs yet</div>`;
+    return;
+  }
+  for (const run of runs) {
+    const button = document.createElement("button");
+    button.className = "run" + (run === current ? " on" : "") +
+                       (run.status === "running" ? " running" : "");
+    const best = run.best_exact ?? lastExact(run);
+    const score = best === null ? "&mdash;" : (best * 100).toFixed(1) + "%";
+    button.innerHTML =
+      `<span class="score">${score}</span>` +
+      `<div class="name">${esc(run.name)}</div>` +
+      `<div class="meta">${(run.params / 1e6).toFixed(2)}M &middot; ` +
+      `${run.started.replace("T", " ").slice(5, 16)}` +
+      `${run.status === "running" ? " &middot; running" : ""}</div>`;
+    button.onclick = () => { current = run; render(); };
+    list.appendChild(button);
+  }
+}
+
+function lastExact(run) {
+  return run.metrics && run.metrics.length
+    ? run.metrics[run.metrics.length - 1].exact : null;
+}
+
+function esc(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+}
+
+/* ---------- configuration panel ---------- */
+
+function renderSpec() {
+  if (!current) { $("spec").innerHTML = ""; return; }
+  const config = current.config || {};
+  const hyper = current.hyper || {};
+  const rows = [
+    ["params", (current.params / 1e6).toFixed(2) + "M"],
+    ["layers", config.layers],
+    ["d_model", config.d_model],
+    ["heads", config.heads],
+    ["tied addr", config.tie_addresses ? "yes" : "no"],
+    ["bit feats", config.bit_features ? "yes" : "no"],
+    ["seq tokens", current.sequence_tokens],
+    ["steps", `${current.steps_done ?? "?"} / ${hyper.steps}`],
+    ["batch", hyper.batch_size],
+    ["lr", hyper.lr],
+    ["ex/s", current.examples_per_second ?? "-"],
+    ["started", (current.started || "").replace("T", " ")],
+    ["finished", (current.finished || "-").replace("T", " ")],
+    ["gpu", current.gpu || "-"],
+    ["commit", current.git || "-"],
+  ];
+  $("spec").innerHTML =
+    "<dl class='spec'>" +
+    rows.map(([key, value]) =>
+      `<dt>${esc(key)}</dt><dd>${esc(value ?? "-")}</dd>`).join("") +
+    "</dl>" +
+    `<div class="notes">${esc(current.notes || "")}</div>`;
+}
+
+/* ---------- chart ---------- */
+
+function renderChart() {
+  const box = $("chart");
+  const metrics = (current && current.metrics) || [];
+  if (metrics.length < 2) {
+    box.innerHTML = `<div class="empty">waiting for the first evals&hellip;</div>`;
+    $("legend").innerHTML = "";
+    return;
+  }
+
+  const W = 900, H = 340, L = 46, R = 14, T = 12, B = 30;
+  const maxStep = metrics[metrics.length - 1].step;
+  const x = step => L + (step / maxStep) * (W - L - R);
+  const y = value => T + (1 - value) * (H - T - B);
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="training curves">`;
+  for (let value = 0; value <= 1.0001; value += 0.25) {
+    svg += `<line class="grid-line" x1="${L}" y1="${y(value)}" x2="${W - R}" y2="${y(value)}"/>` +
+           `<text class="tick" x="${L - 8}" y="${y(value) + 3.5}" text-anchor="end">` +
+           `${(value * 100).toFixed(0)}%</text>`;
+  }
+  svg += `<line class="axis" x1="${L}" y1="${y(0)}" x2="${W - R}" y2="${y(0)}"/>`;
+  for (let i = 0; i <= 4; i++) {
+    const step = Math.round(maxStep * i / 4);
+    svg += `<text class="tick" x="${x(step)}" y="${H - 10}" text-anchor="middle">` +
+           `${step >= 1000 ? (step / 1000) + "k" : step}</text>`;
+  }
+
+  for (const key of TRACKED) {
+    if (!visible.has(key)) continue;
+    const index = HEADS.indexOf(key);
+    const points = metrics.map(m => {
+      const value = key === "exact" ? m.exact : (m.per_head || [])[index];
+      return value === undefined ? null : `${x(m.step)},${y(value)}`;
+    }).filter(Boolean);
+    if (points.length < 2) continue;
+    svg += `<polyline class="curve" points="${points.join(" ")}" ` +
+           `stroke="${COLORS[key]}" ${key === "exact" ? 'stroke-width="2.6"' : ""}/>`;
+  }
+  svg += "</svg>";
+  box.innerHTML = svg;
+
+  $("legend").innerHTML = TRACKED.map(key =>
+    `<button class="${visible.has(key) ? "on" : ""}" data-key="${key}">` +
+    `<span class="swatch" style="background:${COLORS[key]};` +
+    `${visible.has(key) ? "" : "opacity:.25"}"></span>${key}</button>`).join("");
+  for (const button of $("legend").querySelectorAll("button")) {
+    button.onclick = () => {
+      const key = button.dataset.key;
+      visible.has(key) ? visible.delete(key) : visible.add(key);
+      renderChart();
+    };
+  }
+}
+
+/* ---------- per-opcode table ---------- */
+
+function renderOpcodes() {
+  const box = $("opcodes");
+  const opcodes = current && current.opcodes;
+  if (!opcodes || !opcodes.length) {
+    box.innerHTML = `<div class="empty">run training.diagnose to add the ` +
+                    `per-instruction table</div>`;
+    return;
+  }
+  const sorted = [...opcodes].sort((a, b) => a.exact - b.exact);
+  const rows = sorted.map(row => {
+    const klass = row.exact >= 0.9 ? "" : row.exact >= 0.4 ? " mid" : " low";
+    return `<tr><td>${esc(row.instruction)}</td>` +
+           `<td style="width:64px">${(row.exact * 100).toFixed(0)}%</td>` +
+           `<td style="width:120px"><div class="bar${klass}" ` +
+           `style="width:${Math.max(1, row.exact * 100)}%"></div></td></tr>`;
+  });
+  const half = Math.ceil(rows.length / 2);
+  box.innerHTML =
+    `<div class="cols2">` +
+    `<table><thead><tr><th>instruction</th><th>exact</th><th></th></tr></thead>` +
+    `<tbody>${rows.slice(0, half).join("")}</tbody></table>` +
+    `<table><thead><tr><th>instruction</th><th>exact</th><th></th></tr></thead>` +
+    `<tbody>${rows.slice(half).join("")}</tbody></table></div>`;
+}
+
+/* ---------- top stats ---------- */
+
+function renderSummary() {
+  if (!current) { $("summary").textContent = "no runs"; return; }
+  const best = current.best_exact ?? lastExact(current);
+  $("summary").innerHTML =
+    `${runs.length} run${runs.length === 1 ? "" : "s"} &middot; ` +
+    `showing <b>${esc(current.name)}</b>`;
+
+  const metrics = current.metrics || [];
+  const stats = [
+    ["best exact", best === null ? "-" : (best * 100).toFixed(1) + "%"],
+    ["evals", metrics.length],
+    ["params", (current.params / 1e6).toFixed(2) + "M"],
+    ["status", current.status],
+  ];
+  const existing = document.querySelector(".stats");
+  const html = `<div class="stats">` + stats.map(([label, value]) =>
+    `<div class="stat"><div class="label">${label}</div>` +
+    `<div class="value">${esc(value)}</div></div>`).join("") + `</div>`;
+  if (existing) existing.outerHTML = html;
+  else $("chart").insertAdjacentHTML("beforebegin", html);
+}
+
+function render() {
+  renderRuns();
+  renderSummary();
+  renderSpec();
+  renderChart();
+  renderOpcodes();
+}
+
+render();
+</script>
+</body>
+</html>

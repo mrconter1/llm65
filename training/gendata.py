@@ -39,10 +39,16 @@ FUZZABLE = [byte for byte in sorted(CANONICAL.table) if byte != 0x00]
 
 
 def random_machine(rng: random.Random) -> Machine:
-    """A plausible machine: random registers, random zero page/stack/data."""
-    data = {addr: rng.randrange(256) for addr in range(0x0000, 0x0200)}
-    data.update({addr: rng.randrange(256)
-                 for addr in range(DATA_PAGE << 8, (DATA_PAGE << 8) + 0x200)})
+    """A plausible machine: random registers, random zero page/stack/data.
+
+    Byte fill goes through numpy: at ~1000 randrange() calls per machine it
+    was 43% of all generation time, and the dataloader is what feeds the GPU.
+    """
+    noise = np.random.default_rng(rng.getrandbits(63))
+    values = noise.integers(0, 256, size=0x400, dtype=np.uint8).tolist()
+    data = {addr: values[i] for i, addr in enumerate(range(0x0000, 0x0200))}
+    data.update({addr: values[0x200 + i] for i, addr
+                 in enumerate(range(DATA_PAGE << 8, (DATA_PAGE << 8) + 0x200))})
     machine = Machine(Memory(data))
     machine.pc = (CODE_PAGE << 8) | rng.randrange(0x00, 0xF0)
     machine.a, machine.x = rng.randrange(256), rng.randrange(256)
@@ -145,7 +151,7 @@ def writes_of(before: Machine, after: Machine) -> list[tuple[int, int]]:
 
 def pages_seen(page_ids, kinds) -> set[int]:
     from .encode import CLS_MEM
-    return {int(p) for p, k in zip(page_ids, kinds) if k == CLS_MEM}
+    return set(np.unique(page_ids[kinds == CLS_MEM]).tolist())
 
 
 def batch(size: int, rng: random.Random, mixture=(0.65, 0.10, 0.25)):

@@ -1,0 +1,32 @@
+{
+  "name": "A-plain-embeddings",
+  "started": "2026-08-07T09:49:00",
+  "finished": "2026-08-07T14:39:15",
+  "status": "done",
+  "params": 1993493,
+  "config": {
+    "layers": 6,
+    "d_model": 128,
+    "heads": 4,
+    "d_ff_mult": 4,
+    "dropout": 0.0,
+    "tie_addresses": true,
+    "bit_features": false
+  },
+  "hyper": {
+    "tier": 0,
+    "steps": 30000,
+    "batch_size": 128,
+    "lr": 0.0006,
+    "warmup": 500,
+    "workers": 24
+  },
+  "notes": "Baseline. Plain byte embeddings: 0x42 and 0x43 are unrelated vectors, so numeric relations cannot transfer between registers. Diagnosis at 15k steps: pc_lo 0.77 (incremented every example) vs INX 0.00 (same +1, seen 72x less often). Column a (the ALU) stalled at ~0.67 for 15k steps.",
+  "sequence_tokens": 1291,
+  "git": "98ed70a",
+  "gpu": "NVIDIA GeForce RTX 5070",
+  "host": "vast-47063796",
+  "best_exact": 0.251953125,
+  "steps_done": 30000,
+  "examples_per_second": 811.0
+}
