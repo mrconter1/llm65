@@ -116,23 +116,24 @@ def run_trace(program_names: list[str], backend, out_dir: Path,
     wall_start = time.perf_counter()
     done = 0
 
-    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+    # questions are submitted in (program, step) order and futures are
+    # consumed in that same order, so the log comes out sorted; flushing
+    # per record means a crashed run still leaves everything it answered
+    with ThreadPoolExecutor(max_workers=concurrency) as pool, \
+            (out_dir / "steps.jsonl").open("w", encoding="utf-8") as log:
         futures = [pool.submit(ask, backend, name, step, machine)
                    for name, step, machine in questions]
         records = []
         for future in futures:
             record = future.result()
             records.append(record)
+            log.write(json.dumps(record) + "\n")
+            log.flush()
             done += 1
             if done % 25 == 0 or done == len(questions):
                 ok = sum(r["transition_ok"] for r in records)
                 print(f"  {done}/{len(questions)} answered, "
                       f"{ok} correct", flush=True)
-
-    records.sort(key=lambda r: (r["program"], r["step"]))
-    with (out_dir / "steps.jsonl").open("w", encoding="utf-8") as log:
-        for record in records:
-            log.write(json.dumps(record) + "\n")
 
     per_program = {}
     for name in program_names:
