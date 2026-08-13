@@ -27,8 +27,8 @@ except ImportError:
     raise SystemExit("py65 is not installed - pip install -e '.[dev]'")
 
 from emulator import Machine, Memory
-from isa import (ABS, ABSX, ABSY, ACC, CANONICAL, IMM, IMP, IND, INDY, REL,
-                 ZP, ZPX)
+from isa import (ABS, ABSX, ABSY, ACC, CANONICAL, IMM, IMP, IND, INDX, INDY,
+                 REL, ZP, ZPX)
 from programs import all_programs
 
 TRIALS_PER_OPCODE = 60
@@ -115,7 +115,8 @@ def random_memory(rng: random.Random) -> dict[int, int]:
     return memory
 
 
-def place(memory: dict[int, int], opcode: int, mode, rng: random.Random) -> None:
+def place(memory: dict[int, int], opcode: int, mode, rng: random.Random,
+          state: dict) -> None:
     """Write the instruction at CODE, with an operand that stays in range."""
     memory[CODE] = opcode
 
@@ -140,7 +141,17 @@ def place(memory: dict[int, int], opcode: int, mode, rng: random.Random) -> None
         memory[(zp + 1) & 0xFF] = DATA >> 8
         return
 
-    # imm, zp, zp,X and rel all take one unconstrained byte
+    if mode is INDX:
+        # The pointer cell is at (operand + X) AND 0xFF, so the operand is
+        # picked to land it wherever the rng likes; the pointer itself goes
+        # into the data page so writes stay on watched addresses.
+        pointer = rng.randrange(0x100)
+        memory[CODE + 1] = (pointer - state["x"]) & 0xFF
+        memory[pointer] = rng.randrange(0x100)
+        memory[(pointer + 1) & 0xFF] = DATA >> 8
+        return
+
+    # imm, zp, zp,X, zp,Y and rel all take one unconstrained byte
     memory[CODE + 1] = rng.randrange(256)
 
 
@@ -155,8 +166,8 @@ def test_every_opcode() -> list[str]:
 
         for trial in range(TRIALS_PER_OPCODE):
             memory = random_memory(rng)
-            place(memory, opcode, mode, rng)
             state = random_state(rng)
+            place(memory, opcode, mode, rng, state)
 
             ours = make_ours(memory, state)
             mpu = make_py65(memory, state)
