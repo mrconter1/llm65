@@ -1,0 +1,32 @@
+{
+  "name": "tier0-clean",
+  "started": "2026-08-07T18:30:48",
+  "status": "done",
+  "params": 1889296,
+  "config": {
+    "layers": 6,
+    "d_model": 128,
+    "heads": 4,
+    "d_ff_mult": 4,
+    "dropout": 0.0,
+    "tie_addresses": true,
+    "bit_features": true
+  },
+  "hyper": {
+    "tier": 0,
+    "steps": 50000,
+    "batch_size": 128,
+    "lr": 0.0003,
+    "warmup": 500,
+    "workers": 24
+  },
+  "notes": "Clean capacity baseline. SDPA+compile, lr 3e-4, 50k steps, bit-features on. Matched pair with tier1-clean: ONLY size differs. Also the code-path sanity check vs old arm A (which used nn.MultiheadAttention, no compile, lr 6e-4).",
+  "sequence_tokens": 1291,
+  "git": null,
+  "gpu": "NVIDIA GeForce RTX 5090",
+  "host": "6fa562846298",
+  "best_exact": 0.20703125,
+  "steps_done": 50000,
+  "finished": "2026-08-07T18:44:57",
+  "examples_per_second": 3294.8
+}

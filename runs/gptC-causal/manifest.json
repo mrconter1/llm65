@@ -1,0 +1,23 @@
+{
+  "name": "gptC-causal",
+  "started": "2026-08-07T20:18:33",
+  "status": "done",
+  "params": 6787584,
+  "config": {},
+  "hyper": {
+    "tier": null,
+    "steps": 50000,
+    "batch_size": 128,
+    "lr": 0.0003,
+    "warmup": 500,
+    "workers": 24
+  },
+  "notes": "Arm C: ordinary decoder-only GPT - causal mask, autoregressive token generation, flat byte stream, position-only. The architecture Claude is, vs the bidirectional encoders. 6.8M params. Same fuzzing and 17-field exact-match; eval is true greedy decode. Stopped early at step ~33k of 50k by choice: exact plateaued ~0.60 at this size, so the GPU was redirected to gptD (40M). Best checkpoint 0.617 preserved.",
+  "sequence_tokens": 1314,
+  "git": null,
+  "gpu": "NVIDIA GeForce RTX 5090",
+  "host": "6fa562846298",
+  "best_exact": 0.6458333333333334,
+  "steps_done": 32000,
+  "finished": "2026-08-07T21:35:00"
+}

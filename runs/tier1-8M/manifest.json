@@ -1,0 +1,32 @@
+{
+  "name": "tier1-8M",
+  "started": "2026-08-07T16:43:38",
+  "status": "done",
+  "params": 7845392,
+  "config": {
+    "layers": 8,
+    "d_model": 256,
+    "heads": 8,
+    "d_ff_mult": 4,
+    "dropout": 0.0,
+    "tie_addresses": true,
+    "bit_features": true
+  },
+  "hyper": {
+    "tier": 1,
+    "steps": 40000,
+    "batch_size": 128,
+    "lr": 0.0006,
+    "warmup": 500,
+    "workers": 24
+  },
+  "notes": "Capacity test: identical encoding and recipe to arm A, only the model grew to 8L x d256 x 8 heads (8M vs 2M). Does depth break the accumulator wall both 2M arms stalled at? SDPA-flash + torch.compile on RTX 5090.",
+  "sequence_tokens": 1291,
+  "git": null,
+  "gpu": "NVIDIA GeForce RTX 5090",
+  "host": "6fa562846298",
+  "best_exact": 0.12890625,
+  "steps_done": 40000,
+  "finished": "2026-08-07T18:01:58",
+  "examples_per_second": 1089.4
+}

@@ -1,0 +1,27 @@
+{
+  "name": "gptH-fulladdr",
+  "started": "2026-08-08T22:41:34",
+  "status": "running",
+  "params": 39298560,
+  "config": {
+    "layers": 12,
+    "d_model": 512,
+    "heads": 8,
+    "arch": "gpt-causal",
+    "tie_addresses": false,
+    "bit_features": false
+  },
+  "hyper": {
+    "tier": null,
+    "steps": 60000,
+    "batch_size": 48,
+    "lr": 0.00025,
+    "warmup": 1500,
+    "workers": 14
+  },
+  "notes": "FULL-ADDRESS LABELS. Same as gptG (12L x d512, compact machine, 13-slot chain-of-thought) with one change: every memory byte is written as (page, offset, value) instead of (offset, value). gptG proved the need - its fetch hop stalled at 0.61 and a trace probe found 57 percent of failures were the RIGHT offset read from the WRONG page, because bash037/bash137/bash637 all carried the label 0x37. Now ea_hi matches a page token and ea_lo matches an offset token, both plain byte matches. Seq 1581 -> 2349, so batch 48 (measured peak 24.4GiB) and 60k steps; the fetch signal appears within the first few evals, so 60k is enough to answer it. Baselines on fuzzed reads: gptD/gptF 0.00, gptG 0.02.",
+  "sequence_tokens": 2349,
+  "git": null,
+  "gpu": "NVIDIA GeForce RTX 5090",
+  "host": "141bf9eca1e4"
+}

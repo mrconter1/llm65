@@ -1,0 +1,290 @@
+[
+ {
+  "instruction": "ORA zp",
+  "exact": 0.078125
+ },
+ {
+  "instruction": "ASL zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "ORA imm",
+  "exact": 0.0625
+ },
+ {
+  "instruction": "ASL A",
+  "exact": 0.0
+ },
+ {
+  "instruction": "BPL rel",
+  "exact": 0.015625
+ },
+ {
+  "instruction": "CLC",
+  "exact": 0.96875
+ },
+ {
+  "instruction": "JSR abs",
+  "exact": 0.0
+ },
+ {
+  "instruction": "AND zp",
+  "exact": 0.03125
+ },
+ {
+  "instruction": "ROL zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "AND imm",
+  "exact": 0.015625
+ },
+ {
+  "instruction": "ROL A",
+  "exact": 0.015625
+ },
+ {
+  "instruction": "BMI rel",
+  "exact": 0.4375
+ },
+ {
+  "instruction": "SEC",
+  "exact": 0.9375
+ },
+ {
+  "instruction": "EOR zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LSR zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "PHA",
+  "exact": 0.0
+ },
+ {
+  "instruction": "EOR imm",
+  "exact": 0.015625
+ },
+ {
+  "instruction": "LSR A",
+  "exact": 0.0
+ },
+ {
+  "instruction": "JMP abs",
+  "exact": 0.375
+ },
+ {
+  "instruction": "RTS",
+  "exact": 0.0
+ },
+ {
+  "instruction": "ADC zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "ROR zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "PLA",
+  "exact": 0.0
+ },
+ {
+  "instruction": "ADC imm",
+  "exact": 0.0
+ },
+ {
+  "instruction": "ROR A",
+  "exact": 0.0
+ },
+ {
+  "instruction": "JMP (abs)",
+  "exact": 0.0
+ },
+ {
+  "instruction": "ADC abs",
+  "exact": 0.0
+ },
+ {
+  "instruction": "ADC zp,X",
+  "exact": 0.0
+ },
+ {
+  "instruction": "ADC abs,Y",
+  "exact": 0.0
+ },
+ {
+  "instruction": "ADC abs,X",
+  "exact": 0.0
+ },
+ {
+  "instruction": "STY zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "STA zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "STX zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "DEY",
+  "exact": 0.0
+ },
+ {
+  "instruction": "TXA",
+  "exact": 0.0
+ },
+ {
+  "instruction": "STA abs",
+  "exact": 0.234375
+ },
+ {
+  "instruction": "BCC rel",
+  "exact": 0.375
+ },
+ {
+  "instruction": "STA (zp),Y",
+  "exact": 0.0
+ },
+ {
+  "instruction": "STA zp,X",
+  "exact": 0.0
+ },
+ {
+  "instruction": "TYA",
+  "exact": 0.0
+ },
+ {
+  "instruction": "STA abs,Y",
+  "exact": 0.0
+ },
+ {
+  "instruction": "STA abs,X",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LDY imm",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LDX imm",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LDY zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LDA zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LDX zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "TAY",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LDA imm",
+  "exact": 0.0
+ },
+ {
+  "instruction": "TAX",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LDY abs",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LDA abs",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LDX abs",
+  "exact": 0.0
+ },
+ {
+  "instruction": "BCS rel",
+  "exact": 0.4375
+ },
+ {
+  "instruction": "LDA (zp),Y",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LDA zp,X",
+  "exact": 0.0
+ },
+ {
+  "instruction": "LDA abs,Y",
+  "exact": 0.015625
+ },
+ {
+  "instruction": "LDA abs,X",
+  "exact": 0.0
+ },
+ {
+  "instruction": "CPY imm",
+  "exact": 0.25
+ },
+ {
+  "instruction": "CMP zp",
+  "exact": 0.28125
+ },
+ {
+  "instruction": "DEC zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "INY",
+  "exact": 0.03125
+ },
+ {
+  "instruction": "CMP imm",
+  "exact": 0.28125
+ },
+ {
+  "instruction": "DEX",
+  "exact": 0.0
+ },
+ {
+  "instruction": "BNE rel",
+  "exact": 0.453125
+ },
+ {
+  "instruction": "CMP zp,X",
+  "exact": 0.328125
+ },
+ {
+  "instruction": "CPX imm",
+  "exact": 0.15625
+ },
+ {
+  "instruction": "SBC zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "INC zp",
+  "exact": 0.0
+ },
+ {
+  "instruction": "INX",
+  "exact": 0.0
+ },
+ {
+  "instruction": "SBC imm",
+  "exact": 0.015625
+ },
+ {
+  "instruction": "BEQ rel",
+  "exact": 0.3125
+ }
+]

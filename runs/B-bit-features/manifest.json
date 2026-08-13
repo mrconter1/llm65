@@ -1,7 +1,7 @@
 {
   "name": "B-bit-features",
   "started": "2026-08-07T14:39:39",
-  "status": "running",
+  "status": "done",
   "params": 1889296,
   "config": {
     "layers": 6,
@@ -25,6 +25,6 @@
   "git": null,
   "gpu": "NVIDIA GeForce RTX 5070",
   "host": "5870b35fdd38",
-  "best_exact": 0.00390625,
-  "steps_done": 500
+  "best_exact": 0.146484375,
+  "steps_done": 28500
 }

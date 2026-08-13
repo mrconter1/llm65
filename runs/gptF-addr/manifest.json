@@ -1,0 +1,22 @@
+{
+  "name": "gptF-addr",
+  "started": "2026-08-08T10:21:08",
+  "status": "done",
+  "params": 38897664,
+  "config": {},
+  "hyper": {
+    "tier": null,
+    "steps": 120000,
+    "batch_size": 64,
+    "lr": 0.00025,
+    "warmup": 2000,
+    "workers": 24
+  },
+  "notes": "THE DEREFERENCE FIX. Same model as gptD (12L x d512, 38.6M, batch 64, lr 2.5e-4); the changes are to the task, not the architecture, so this is still an ordinary GPT. (1) --addr-tokens: each memory byte is written as (offset, value), so the operand byte and the slot holding its value share an embedding and a lookup becomes content matching - the affordance Claude gets free from seeing addresses as text. (2) --compact: data folds into page zero so the three visible pages (zero, stack, code) hold everything an instruction can reach; code KEEPS its own clean page, because folding it in too made instruction decoding harder at the same time (pc_lo 0.93 -> 0.57 in the first attempt) and moved two variables at once. Also cut the abs 0xFF fuzz bias 0.35 -> 0.10, which had let gptD score LDA abs 1.00 on 0FF and 0.016 elsewhere. Beat: gptD 0.574 pure fuzz, LDA zp 0.00. STOPPED at ~15k/120k. Probe verdict: address tokens fixed SINGLE-hop lookup (LDA imm 0.97, and no more memorise-one-address behaviour) but every TWO-hop instruction is still 0.00 (LDA zp/abs/abs,X/(zp),Y) - fetch the operand byte, then use its value to fetch another byte. Multi-hop retrieval is the wall, so the GPU went to the scratchpad arm.",
+  "sequence_tokens": 1568,
+  "git": null,
+  "gpu": "NVIDIA GeForce RTX 5090",
+  "host": "6fa562846298",
+  "best_exact": 0.42578125,
+  "steps_done": 14000
+}

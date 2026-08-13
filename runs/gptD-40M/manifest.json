@@ -1,0 +1,22 @@
+{
+  "name": "gptD-40M",
+  "started": "2026-08-07T21:51:56",
+  "status": "done",
+  "params": 38767616,
+  "config": {},
+  "hyper": {
+    "tier": null,
+    "steps": 240000,
+    "batch_size": 64,
+    "lr": 0.00025,
+    "warmup": 2000,
+    "workers": 24
+  },
+  "notes": "Scale-up of the working architecture: 12L x d512, 38.8M params (5.7x gptC), 240k steps at batch 64 = 15.4M examples. gptC (6.8M) reached exact 0.646 with arithmetic (a 0.81) the bottleneck - does capacity crack the ALU? Fused AdamW, eval every 4k x16, eager mode (measured peak 18.3GiB at batch 64). Stopped at step ~194k of 240k (81%): exact flat at 0.68-0.69 and a-head flat at 0.83 for ~8h, with the cosine LR already decayed to 8.7% of peak, so the anneal had effectively happened. GPU redirected to the depth-vs-width test.",
+  "sequence_tokens": 1314,
+  "git": null,
+  "gpu": "NVIDIA GeForce RTX 5090",
+  "host": "6fa562846298",
+  "best_exact": 0.6943359375,
+  "steps_done": 192000
+}

@@ -1,0 +1,32 @@
+{
+  "name": "tier1-clean",
+  "started": "2026-08-07T18:45:04",
+  "status": "done",
+  "params": 7845392,
+  "config": {
+    "layers": 8,
+    "d_model": 256,
+    "heads": 8,
+    "d_ff_mult": 4,
+    "dropout": 0.0,
+    "tie_addresses": true,
+    "bit_features": true
+  },
+  "hyper": {
+    "tier": 1,
+    "steps": 50000,
+    "batch_size": 128,
+    "lr": 0.0003,
+    "warmup": 500,
+    "workers": 24
+  },
+  "notes": "Clean capacity test. Identical to tier0-clean in every setting - SDPA+compile, lr 3e-4, 50k steps, bit-features on - only the model is bigger (8L x d256 x 8 heads, 8M vs 2M). Does size break the accumulator wall? This is the properly-tuned rerun after the first tier1 was mistuned at lr 6e-4.",
+  "sequence_tokens": 1291,
+  "git": null,
+  "gpu": "NVIDIA GeForce RTX 5090",
+  "host": "6fa562846298",
+  "best_exact": 0.109375,
+  "steps_done": 50000,
+  "finished": "2026-08-07T20:16:47",
+  "examples_per_second": 1162.9
+}

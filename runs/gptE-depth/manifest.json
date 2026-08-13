@@ -1,0 +1,22 @@
+{
+  "name": "gptE-depth",
+  "started": "2026-08-08T09:16:17",
+  "status": "done",
+  "params": 40041600,
+  "config": {},
+  "hyper": {
+    "tier": null,
+    "steps": 200000,
+    "batch_size": 48,
+    "lr": 0.00025,
+    "warmup": 2000,
+    "workers": 24
+  },
+  "notes": "DEPTH vs WIDTH at fixed size: 32L x d320 = 40.0M params, within 3 percent of gptD (12L x d512, 38.8M), but 2.7x the serial depth. Hypothesis: an 8-bit add with carry needs ~8 sequential steps and gptD spent its 12 layers on decode+addressing, so width could not add serial compute - if depth is the missing currency the a-head should pass gptD 0.84. Same data, same lr 2.5e-4, same eager path; batch 48 (measured peak 22.7GiB, 64 would be 30.1). Added GPT-2 residual init scaling (0.02/sqrt(2L)) since deep stacks are untrainable without it - the one deliberate difference. STOPPED EARLY: a probe of gptD showed the bottleneck is not arithmetic (ADC imm 0.99, INX 1.00) but memory dereference (LDA zp 0.00; LDA abs 1.00 only at the single over-sampled address $10FF, 0.016 elsewhere). Depth does not address that, so the GPU went to gptF.",
+  "sequence_tokens": 1314,
+  "git": null,
+  "gpu": "NVIDIA GeForce RTX 5090",
+  "host": "6fa562846298",
+  "best_exact": 0.0634765625,
+  "steps_done": 8000
+}
