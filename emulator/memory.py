@@ -45,11 +45,6 @@ class Memory:
         if addr == OUTPUT_PORT:
             self.output.append(value)
 
-    def __eq__(self, other) -> bool:
-        if not isinstance(other, Memory):
-            return NotImplemented
-        return self.nonzero() == other.nonzero()
-
     def nonzero(self) -> dict[int, int]:
         """The addresses that actually hold something, for comparisons."""
         return {a: v for a, v in self._bytes.items() if v}
