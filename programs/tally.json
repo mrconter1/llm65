@@ -1,0 +1,31 @@
+{
+  "name": "tally",
+  "description": "A memory counter, incremented in place - INC never ran in any other program despite being a staple of real 6502 code. The loop INCs a zero-page cell from one under '0' and prints it until CMP sees '2', producing '012'; a NOP sits in the loop body so the do-nothing instruction is stepped in anger too. After the loop, INC zp,X and INC abs each bump a fresh cell exactly once, so the memory expectations catch an off-by-one in either encoding. 24 steps.",
+  "expect": {
+    "steps": 24,
+    "output": "012",
+    "memory": {
+      "0x0050": "32",
+      "0x0062": "01",
+      "0x0300": "01"
+    }
+  },
+  "source": [
+    "0600            LDA #$2F        ; one under '0'",
+    "0602            STA $50",
+    "0604  LOOP:     INC $50",
+    "0606            LDA $50",
+    "0608            STA $F001",
+    "060B            NOP",
+    "060C            CMP #$32        ; '2'",
+    "060E            BNE $0604",
+    "0610            LDX #$02",
+    "0612            INC $60,X       ; 0x62 = 1",
+    "0614            INC $0300       ; 0x0300 = 1",
+    "0617            BRK"
+  ],
+  "image": {
+    "0x0600": "A9 2F 85 50 E6 50 A5 50 8D 01 F0 EA C9 32 D0 F4",
+    "0x0610": "A2 02 F6 60 EE 00 03 00"
+  }
+}

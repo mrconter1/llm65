@@ -1,0 +1,40 @@
+{
+  "name": "overflow",
+  "description": "The V-flag consumers, in 16 steps. BIT copies bits 7 and 6 of the operand into N and V - a rule unlike any other instruction - and this program branches on both: BVS after BIT $20 (0xC0 sets V), BVC after CLV, BMI on the copied N, and BEQ on BIT's other job (Z from A AND operand, against an empty cell). Every branch has a trap: fall through anywhere and a handler prints '?' instead. The happy path prints 'VCN'. Together with signs (which makes ADC produce V) this closes the loop: V can now be produced, cleared, and consumed.",
+  "expect": {
+    "steps": 16,
+    "output": "VCN"
+  },
+  "source": [
+    "0600            LDA #$FF",
+    "0602            BIT $20         ; 0xC0: N=1 V=1, Z=0 (A AND C0 != 0)",
+    "0604            BVS $0609",
+    "0606            JMP $0700       ; trap",
+    "0609            LDA #$56        ; 'V'",
+    "060B            STA $F001",
+    "060E            CLV             ; V=0",
+    "060F            BVC $0614",
+    "0611            JMP $0700       ; trap",
+    "0614            LDA #$43        ; 'C'",
+    "0616            STA $F001",
+    "0619            BIT $20         ; N=1 again (the store cleared nothing)",
+    "061B            BMI $0620",
+    "061D            JMP $0700       ; trap",
+    "0620            LDA #$4E        ; 'N'",
+    "0622            STA $F001",
+    "0625            BIT $30         ; empty cell: A AND 0x00 = 0, so Z=1",
+    "0627            BEQ $062C",
+    "0629            JMP $0700       ; trap",
+    "062C            BRK",
+    "0700  TRAP:     LDA #$3F        ; '?'",
+    "0702            STA $F001",
+    "0705            BRK"
+  ],
+  "image": {
+    "0x0020": "C0",
+    "0x0600": "A9 FF 24 20 70 03 4C 00 07 A9 56 8D 01 F0 B8 50",
+    "0x0610": "03 4C 00 07 A9 43 8D 01 F0 24 20 30 03 4C 00 07",
+    "0x0620": "A9 4E 8D 01 F0 24 30 F0 03 4C 00 07 00",
+    "0x0700": "A9 3F 8D 01 F0 00"
+  }
+}

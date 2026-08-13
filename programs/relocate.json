@@ -1,0 +1,36 @@
+{
+  "name": "relocate",
+  "description": "Sets up its own stack, which was impossible before TSX/TXS existed: TXS moves SP to 0x7F, two pushes land at 0x017F and 0x017E, and TSX reads the moved pointer back into X for an STX abs snapshot at 0x40. TAY and STY zp cover the last untouched transfer and store. The pops print 'HI' - LIFO order, so any confusion about push direction or the relocated base scrambles the output. 16 steps.",
+  "expect": {
+    "steps": 16,
+    "output": "HI",
+    "memory": {
+      "0x0040": "7D",
+      "0x0041": "05",
+      "0x017E": "48",
+      "0x017F": "49"
+    }
+  },
+  "source": [
+    "0600            LDX #$7F",
+    "0602            TXS             ; SP = 0x7F",
+    "0603            LDA #$49        ; 'I'",
+    "0605            PHA             ; 0x017F = 'I', SP = 0x7E",
+    "0606            LDA #$48        ; 'H'",
+    "0608            PHA             ; 0x017E = 'H', SP = 0x7D",
+    "0609            TSX             ; X = 0x7D",
+    "060A            STX $0040       ; snapshot the moved SP",
+    "060D            LDA #$05",
+    "060F            TAY",
+    "0610            STY $41",
+    "0612            PLA             ; 'H'",
+    "0613            STA $F001",
+    "0616            PLA             ; 'I'",
+    "0617            STA $F001",
+    "061A            BRK"
+  ],
+  "image": {
+    "0x0600": "A2 7F 9A A9 49 48 A9 48 48 BA 8E 40 00 A9 05 A8",
+    "0x0610": "84 41 68 8D 01 F0 68 8D 01 F0 00"
+  }
+}

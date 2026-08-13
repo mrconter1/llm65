@@ -171,15 +171,23 @@ a long loop repeating three instructions.
 |---|---|---|
 | `vector` | 10 | `JMP (abs)` page-boundary bug, in isolation |
 | `logic` | 12 | `AND`/`ORA`/`EOR`, shifts and rotates through `A` |
+| `overflow` | 16 | `BIT`'s copied flags, `BVS`/`BVC`/`BMI`, `CLV` |
+| `relocate` | 16 | `TXS`/`TSX`: pushes and pops on a moved stack |
 | `signs` | 19 | signed arithmetic: `V` and `N` flag discipline |
 | `countdown` | 20 | register transfers, ASCII arithmetic, output port |
 | `stack` | 20 | `PHA`/`PLA` LIFO discipline |
+| `pointers` | 20 | `(zp,X)` straight and wrapping, `zp,Y` load and store |
+| `tally` | 24 | `INC` in three encodings, `NOP`, compare-driven loop |
 | `hej` | 43 | `(zp),Y` pointer copy loop |
 | `sum5` | 51 | counted loop, `JSR`/`RTS`, `abs,X` |
 | `dispatch` | 53 | interpreter loop, RTS jump table, output port |
 | `mixed` | 322 | `zp,X` wrapping, `(zp),Y`, rotates through carry, stack |
 | `pi` | 442 | fixed-point long division: pi to 5 decimals |
 | `pi15` | 2650 | the same to 15 decimals - an endurance run |
+
+Together the fifteen execute every mnemonic and every addressing mode in
+the ISA (69 of the 144 encodings; the rest are alternate encodings of
+covered instructions, which the differential fuzz covers).
 
 Each is one JSON file holding its description, assembly listing, assembled
 bytes, and an `expect` block that the test suite enforces. The listing and the

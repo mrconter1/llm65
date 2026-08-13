@@ -1,0 +1,38 @@
+{
+  "name": "pointers",
+  "description": "The two indexed zero-page modes nothing else exercises, in 20 steps. 'P' comes through a straight (zp,X) dereference, 'T' through one whose operand+X wraps inside page zero (0xE0+0x30 lands on 0x10, not 0x110), and 'R' through an LDX zp,Y load that a TXA relays to the output port; an STX zp,Y then writes it back to 0x63 so the store direction is graded too. (zp,X) is the deepest dereference chain in the ISA - index first, then chase the pointer - which is exactly the operation the per-opcode diagnosis says frontier models get wrong.",
+  "expect": {
+    "steps": 20,
+    "output": "PTR",
+    "memory": { "0x0063": "52" }
+  },
+  "source": [
+    "0600            LDA #$00",
+    "0602            STA $24         ; pointer at 0x24 -> 0x1000 ('P')",
+    "0604            LDA #$10",
+    "0606            STA $25",
+    "0608            LDA #$01",
+    "060A            STA $10         ; pointer at 0x10 -> 0x1001 ('T')",
+    "060C            LDA #$10",
+    "060E            STA $11",
+    "0610            LDX #$04",
+    "0612            LDA ($20,X)     ; cell = 0x20+4 = 0x24 -> 0x1000, loads 'P'",
+    "0614            STA $F001",
+    "0617            LDX #$30",
+    "0619            LDA ($E0,X)     ; cell = (0xE0+0x30) AND 0xFF = 0x10 -> 'T'",
+    "061B            STA $F001",
+    "061E            LDY #$03",
+    "0620            LDX $50,Y       ; loads 0x53 = 'R'",
+    "0622            TXA",
+    "0623            STA $F001",
+    "0626            STX $60,Y       ; writes 'R' to 0x63",
+    "0628            BRK"
+  ],
+  "image": {
+    "0x0053": "52",
+    "0x0600": "A9 00 85 24 A9 10 85 25 A9 01 85 10 A9 10 85 11",
+    "0x0610": "A2 04 A1 20 8D 01 F0 A2 30 A1 E0 8D 01 F0 A0 03",
+    "0x0620": "B6 50 8A 8D 01 F0 96 60 00",
+    "0x1000": "50 54"
+  }
+}
