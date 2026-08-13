@@ -31,7 +31,9 @@ class LocalBackend:
         blob = torch.load(checkpoint, map_location=device, weights_only=False)
         config = Config(**blob["config"])
         self.model = Executor(config).to(device).eval()
-        self.model.load_state_dict(blob["model"])
+        state = {k.replace("_orig_mod.", ""): v
+                 for k, v in blob["model"].items()}
+        self.model.load_state_dict(state)
         self.device = device
         self.name = f"local-{Path(checkpoint).stem}"
         self.trained_steps = blob.get("step")

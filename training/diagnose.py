@@ -56,7 +56,9 @@ def main() -> int:
                           ("cuda" if torch.cuda.is_available() else "cpu"))
     blob = torch.load(args.checkpoint, map_location=device, weights_only=False)
     model = Executor(Config(**blob["config"])).to(device).eval()
-    model.load_state_dict(blob["model"])
+    # torch.compile wraps the model, prefixing state-dict keys with _orig_mod.
+    state = {k.replace("_orig_mod.", ""): v for k, v in blob["model"].items()}
+    model.load_state_dict(state)
     print(f"checkpoint from step {blob.get('step')}, "
           f"eval exact {blob.get('exact'):.4f}\n")
 

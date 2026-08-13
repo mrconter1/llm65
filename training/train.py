@@ -87,6 +87,8 @@ def main() -> int:
                         help="ablation: untie address and value embeddings")
     parser.add_argument("--no-bits", action="store_true",
                         help="ablation: drop bit-decomposition features")
+    parser.add_argument("--compile", action="store_true",
+                        help="torch.compile the model (max-autotune)")
     parser.add_argument("--name", default=None,
                         help="run name; creates runs/<name>/ with manifest, "
                              "metrics and weights")
@@ -105,6 +107,9 @@ def main() -> int:
     print(f"tier {args.tier}: {model.parameter_count()/1e6:.2f}M params "
           f"on {device}, tied={config.tie_addresses}, "
           f"bits={config.bit_features}", flush=True)
+    if args.compile:
+        model = torch.compile(model, mode="max-autotune-no-cudagraphs")
+        print("torch.compile: max-autotune-no-cudagraphs", flush=True)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr,
                                   weight_decay=0.01, betas=(0.9, 0.95))

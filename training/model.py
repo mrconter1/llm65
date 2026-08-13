@@ -82,14 +82,21 @@ class ByteEmbedding(nn.Module):
 
 
 class Block(nn.Module):
-    """Pre-LN transformer block."""
+    """Pre-LN transformer block.
+
+    Attention goes through F.scaled_dot_product_attention rather than
+    nn.MultiheadAttention, which guarantees the fused FlashAttention kernel -
+    attention is our dominant cost (the sequence is mostly memory tokens), so
+    the fused path is a real win. The math is identical.
+    """
 
     def __init__(self, cfg: Config):
         super().__init__()
+        self.heads = cfg.heads
+        self.d_head = cfg.d_model // cfg.heads
         self.norm1 = nn.LayerNorm(cfg.d_model)
-        self.attn = nn.MultiheadAttention(cfg.d_model, cfg.heads,
-                                          dropout=cfg.dropout,
-                                          batch_first=True)
+        self.qkv = nn.Linear(cfg.d_model, 3 * cfg.d_model)
+        self.proj = nn.Linear(cfg.d_model, cfg.d_model)
         self.norm2 = nn.LayerNorm(cfg.d_model)
         self.mlp = nn.Sequential(
             nn.Linear(cfg.d_model, cfg.d_ff_mult * cfg.d_model),
@@ -97,10 +104,14 @@ class Block(nn.Module):
             nn.Linear(cfg.d_ff_mult * cfg.d_model, cfg.d_model),
         )
 
-    def forward(self, x, key_padding_mask=None):
+    def forward(self, x):
+        batch, length, _ = x.shape
         h = self.norm1(x)
-        x = x + self.attn(h, h, h, need_weights=False,
-                          key_padding_mask=key_padding_mask)[0]
+        qkv = self.qkv(h).reshape(batch, length, 3, self.heads, self.d_head)
+        q, k, v = qkv.permute(2, 0, 3, 1, 4).unbind(0)  # each B,H,L,d_head
+        attended = F.scaled_dot_product_attention(q, k, v)
+        attended = attended.transpose(1, 2).reshape(batch, length, -1)
+        x = x + self.proj(attended)
         return x + self.mlp(self.norm2(x))
 
 

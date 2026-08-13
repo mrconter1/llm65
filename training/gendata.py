@@ -28,10 +28,33 @@ from emulator import Machine, Memory
 from isa import ABS, ABSX, ABSY, ACC, CANONICAL, IMM, IMP, IND, INDY, REL, ZP, ZPX
 
 from .encode import (MAX_WRITES, N_HEADS, STATE_TOKENS, encode_delta,
-                     encode_state)
+                     encode_state, pages_of)
 
 CODE_PAGE = 0x06
 DATA_PAGE = 0x10
+
+#: How often an absolute address is forced to the last byte of its page.
+#: This covers the abs,X page-crossing case and the JMP (abs) bug, but at the
+#: original 0.35 it also made one address ($10FF) so common that a model could
+#: score 0.39 on LDA abs by memorising that single address and answering a
+#: constant everywhere else - which is exactly what gptD did.
+EDGE_BIAS = 0.10
+
+
+def use_compact_machine() -> None:
+    """Put the data where the model can always see it, and only the data.
+
+    The full machine spreads data at $10xx, needing a five-page window that a
+    read can still miss. Folding data into page zero leaves three pages (zero
+    page, stack, code) that hold everything an instruction can reach.
+
+    Code deliberately keeps its own page: fold it into page zero too and the
+    instruction sits in randomly filled memory instead of an otherwise empty
+    page, which makes *decoding* harder at the same moment addressing gets
+    easier - two variables moving at once (measured: pc_lo 0.93 -> 0.57).
+    """
+    global DATA_PAGE
+    DATA_PAGE = 0x00
 
 #: BRK is excluded from fuzzing: it only halts, so it teaches nothing after
 #: the first few hundred examples and would skew the opcode balance.
@@ -71,7 +94,8 @@ def place(machine: Machine, opcode: int, rng: random.Random,
     if mode in (ABS, ABSX, ABSY, IND):
         # bias hard toward the last byte of a page: that is where abs,X
         # carries into the next page and where the JMP (abs) bug lives
-        offset = 0xFF if (adversarial or rng.random() < 0.35) else rng.randrange(0x100)
+        offset = (0xFF if (adversarial or rng.random() < EDGE_BIAS)
+                  else rng.randrange(0x100))
         target = (DATA_PAGE << 8) | offset
         machine.mem.write(pc + 1, target & 0xFF)
         machine.mem.write(pc + 2, target >> 8)
@@ -115,8 +139,13 @@ def adversarial_tweak(machine: Machine, opcode: int, rng: random.Random) -> None
         machine.mem.write(machine.pc + 1, rng.choice([0x00, 0x7F, 0x80, 0xFF]))
 
 
-def one_example(rng: random.Random, kind: str = "fuzz"):
-    """Return (tokens, page_ids, offsets, kinds, labels) for one step."""
+def one_pair(rng: random.Random, kind: str = "fuzz"):
+    """Fuzz one (before, after) machine pair - the shared primitive.
+
+    Both encoders (via one_example) and the GPT arm build their own encodings
+    from this, so the fuzzing distribution and the memory-visibility contract
+    are identical across every architecture.
+    """
     while True:
         machine = random_machine(rng)
         opcode = rng.choice(FUZZABLE)
@@ -129,18 +158,24 @@ def one_example(rng: random.Random, kind: str = "fuzz"):
             machine.step()
         except Exception:
             continue                      # unreachable for table opcodes
-        try:
-            labels = encode_delta(before, machine)
-        except ValueError:
-            continue                      # >2 writes: impossible here, be safe
 
-        tokens, page_ids, offsets, kinds = encode_state(before)
-        # a write must land in a page the model can actually see
-        visible = set(pages_seen(page_ids, kinds))
-        if any(addr >> 8 not in visible
-               for addr, _ in writes_of(before, machine)):
+        # reject >2 writes (impossible for these opcodes, be safe) and any
+        # write landing in a page the model won't be shown
+        writes = writes_of(before, machine)
+        if len(writes) > MAX_WRITES:
             continue
-        return tokens, page_ids, offsets, kinds, labels
+        visible = {p for p in pages_of(before)[:5] if p >= 0}
+        if any(addr >> 8 not in visible for addr, _ in writes):
+            continue
+        return before, machine
+
+
+def one_example(rng: random.Random, kind: str = "fuzz"):
+    """Return (tokens, page_ids, offsets, kinds, labels) for one step."""
+    before, after = one_pair(rng, kind)
+    tokens, page_ids, offsets, kinds = encode_state(before)
+    labels = encode_delta(before, after)
+    return tokens, page_ids, offsets, kinds, labels
 
 
 def writes_of(before: Machine, after: Machine) -> list[tuple[int, int]]:
@@ -167,15 +202,45 @@ def batch(size: int, rng: random.Random, mixture=(0.65, 0.10, 0.25)):
         roll = rng.random()
         kind = ("fuzz" if roll < fuzz_p
                 else "adversarial" if roll < fuzz_p + adv_p else "trace")
-        if kind == "trace":
-            example = trace_example(rng)
-            if example is None:
-                example = one_example(rng, "fuzz")
+        pair = trace_pair(rng) if kind == "trace" else None
+        if pair is None:
+            example = one_example(rng, "fuzz" if kind == "trace" else kind)
         else:
-            example = one_example(rng, kind)
+            before, after = pair
+            example = (*encode_state(before), encode_delta(before, after))
         tokens[i], pages[i], offsets[i], kinds[i], labels[i] = example
 
     return tokens, pages, offsets, kinds, labels
+
+
+def trace_pair(rng: random.Random):
+    """A (before, after) pair sampled from executing a generated program,
+    or None if the step's write isn't in a visible page."""
+    global _TRACE_CACHE
+    if not _TRACE_CACHE:
+        for image in _make_trace_programs(rng):
+            machine = Machine(Memory.from_json(image))
+            machine.pc = CODE_PAGE << 8
+            for _ in range(rng.randrange(1, 40)):
+                if machine.halted:
+                    break
+                before = machine.copy()
+                try:
+                    machine.step()
+                except Exception:
+                    break
+                _TRACE_CACHE.append((before, machine.copy()))
+        rng.shuffle(_TRACE_CACHE)
+    if not _TRACE_CACHE:
+        return None
+    before, after = _TRACE_CACHE.pop()
+    writes = writes_of(before, after)
+    if len(writes) > MAX_WRITES:
+        return None
+    visible = {p for p in pages_of(before)[:5] if p >= 0}
+    if any(addr >> 8 not in visible for addr, _ in writes):
+        return None
+    return before, after
 
 
 # -- trace states -----------------------------------------------------------
@@ -210,33 +275,3 @@ def _make_trace_programs(rng: random.Random) -> list[dict]:
     return programs
 
 
-def trace_example(rng: random.Random):
-    """A step sampled from executing a generated program."""
-    global _TRACE_CACHE
-    if not _TRACE_CACHE:
-        for image in _make_trace_programs(rng):
-            machine = Machine(Memory.from_json(image))
-            machine.pc = CODE_PAGE << 8
-            for _ in range(rng.randrange(1, 40)):
-                if machine.halted:
-                    break
-                before = machine.copy()
-                try:
-                    machine.step()
-                except Exception:
-                    break
-                _TRACE_CACHE.append((before, machine.copy()))
-        rng.shuffle(_TRACE_CACHE)
-    if not _TRACE_CACHE:
-        return None
-
-    before, after = _TRACE_CACHE.pop()
-    try:
-        labels = encode_delta(before, after)
-    except ValueError:
-        return None
-    tokens, page_ids, offsets, kinds = encode_state(before)
-    visible = pages_seen(page_ids, kinds)
-    if any(addr >> 8 not in visible for addr, _ in writes_of(before, after)):
-        return None
-    return tokens, page_ids, offsets, kinds, labels
