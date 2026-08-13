@@ -106,24 +106,40 @@ def score(records: list[dict]) -> dict:
 
 def run_trace(program_names: list[str], backend, out_dir: Path,
               concurrency: int = 8) -> dict:
-    """The whole exam: every golden step of every program, in parallel."""
+    """The whole exam: every golden step of every program, in parallel.
+
+    Idempotent per directory: answers already in steps.jsonl are kept and
+    their questions not re-asked, so an interrupted exam resumes by simply
+    running the same command again.
+    """
     questions = []          # (program, step index, machine)
     for name in program_names:
         for step, machine in enumerate(golden_states(load(name))):
             questions.append((name, step, machine))
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    log_path = out_dir / "steps.jsonl"
+    records = []
+    if log_path.exists():
+        with log_path.open(encoding="utf-8") as log:
+            records = [json.loads(line) for line in log if line.strip()]
+        records = [r for r in records if r["program"] in set(program_names)]
+        banked = {(r["program"], r["step"]) for r in records}
+        questions = [q for q in questions if (q[0], q[1]) not in banked]
+        if records:
+            print(f"  resuming: {len(records)} answers banked, "
+                  f"{len(questions)} to ask", flush=True)
+
     wall_start = time.perf_counter()
     done = 0
 
     # questions are submitted in (program, step) order and futures are
-    # consumed in that same order, so the log comes out sorted; flushing
-    # per record means a crashed run still leaves everything it answered
+    # consumed in that same order, so the log stays sorted per run;
+    # flushing per record means a crashed run keeps what it answered
     with ThreadPoolExecutor(max_workers=concurrency) as pool, \
-            (out_dir / "steps.jsonl").open("w", encoding="utf-8") as log:
+            log_path.open("a", encoding="utf-8") as log:
         futures = [pool.submit(ask, backend, name, step, machine)
                    for name, step, machine in questions]
-        records = []
         for future in futures:
             record = future.result()
             records.append(record)
@@ -133,7 +149,7 @@ def run_trace(program_names: list[str], backend, out_dir: Path,
             if done % 25 == 0 or done == len(questions):
                 ok = sum(r["transition_ok"] for r in records)
                 print(f"  {done}/{len(questions)} answered, "
-                      f"{ok} correct", flush=True)
+                      f"{ok} correct so far", flush=True)
 
     per_program = {}
     for name in program_names:
