@@ -7,12 +7,14 @@
     python -m runner all                           # everything, small to large
     python -m runner sum5 dispatch --effort low    # any explicit list
     python -m runner suite --backend openrouter --model x-ai/grok-4.5
+    python -m runner all --trace --concurrency 16  # golden-trace exam
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 
 import programs
@@ -99,6 +101,12 @@ def main() -> int:
     parser.add_argument("--no-judge", action="store_true",
                         help="model only: no grading, no golden trace, and "
                              "the run no longer ends on an unknown opcode")
+    parser.add_argument("--trace", action="store_true",
+                        help="teacher-forced exam: every golden step of the "
+                             "selected programs as an independent question, "
+                             "asked in parallel - identical for every model")
+    parser.add_argument("--concurrency", type=int, default=8,
+                        help="trace mode: parallel questions in flight")
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="print each step's full exchange: the state "
                              "payload sent and the delta returned")
@@ -127,6 +135,17 @@ def main() -> int:
     else:
         backend = ClaudeBackend(render(), model=args.model,
                                 effort=args.effort)
+
+    if args.trace:
+        from .trace import run_trace, trace_table
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        out_dir = args.out or Path("results") / f"{stamp}-trace-{backend.name}"
+        print(f"trace exam: {len(selected)} programs, "
+              f"concurrency {args.concurrency} ({backend.name})", flush=True)
+        report = run_trace(selected, backend, out_dir,
+                           concurrency=args.concurrency)
+        print(f"logs: {out_dir}\n\n{trace_table(report)}")
+        return 0
 
     reports = []
     for program in selected:
