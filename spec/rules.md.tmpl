@@ -29,14 +29,18 @@ Flags - N, Z, C and V exist. There are no other flags.
         C (SBC): set when no borrow was needed, i.e. the result was >= 0.
         C (CMP/CPX/CPY): set if register >= operand.
         C (shifts and rotates): the bit that was shifted out.
-        V (ADC/SBC only): set when both inputs share a sign and the result's
+        V (ADC/SBC): set when both inputs share a sign and the result's
            sign differs from theirs. Signed overflow, not carry.
+        BIT is special: N and V are COPIED from bits 7 and 6 of the memory
+           operand; Z tests A AND operand. A itself is not changed.
         Arithmetic is always binary. There is no decimal mode.
         Loads set N,Z. Stores, branches and jumps affect no flags.
         The right-hand column of the instruction table lists exactly which
         flags each instruction writes; it leaves all others untouched.
 
 Halting: BRK sets halted = true. It pushes nothing and uses no vector.
+        BRK is a 1-byte instruction: pc has already advanced past it
+        (pc = address of BRK + 1) when the machine halts.
 ```
 
 ## Instructions

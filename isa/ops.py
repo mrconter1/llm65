@@ -152,6 +152,14 @@ def _eor(m, v):
     m.set_nz(m.a)
 
 
+@op("BIT", "read", "N,Z,V", "Z = (A AND mem) == 0; N = bit 7 of mem; "
+                            "V = bit 6 of mem. A is not changed.")
+def _bit(m, v):
+    m.z = 1 if (m.a & v) == 0 else 0
+    m.n = (v >> 7) & 1
+    m.v = (v >> 6) & 1
+
+
 # --------------------------------------------------------------------------
 # read-modify-write (memory, or A in accumulator mode)
 # --------------------------------------------------------------------------
@@ -256,6 +264,17 @@ def _tya(m):
     m.set_nz(m.a)
 
 
+@op("TSX", "impl", "N,Z", "X = SP.")
+def _tsx(m):
+    m.x = m.sp
+    m.set_nz(m.x)
+
+
+@op("TXS", "impl", FLAGS_NONE, "SP = X. Affects no flags.")
+def _txs(m):
+    m.sp = m.x
+
+
 # --------------------------------------------------------------------------
 # stack, flags, control
 # --------------------------------------------------------------------------
@@ -271,14 +290,24 @@ def _pla(m):
     m.set_nz(m.a)
 
 
-@op("CLC", "impl", FLAGS_NONE, "C = 0.")
+@op("CLC", "impl", "C", "C = 0.")
 def _clc(m):
     m.c = 0
 
 
-@op("SEC", "impl", FLAGS_NONE, "C = 1.")
+@op("SEC", "impl", "C", "C = 1.")
 def _sec(m):
     m.c = 1
+
+
+@op("CLV", "impl", "V", "V = 0.")
+def _clv(m):
+    m.v = 0
+
+
+@op("NOP", "impl", FLAGS_NONE, "do nothing.")
+def _nop(m):
+    pass
 
 
 @op("BRK", "impl", FLAGS_NONE, "halted = true.")
@@ -340,3 +369,13 @@ def _bmi(m):
 @op("BPL", "branch", FLAGS_NONE, "branch if N = 0.")
 def _bpl(m):
     return m.n == 0
+
+
+@op("BVS", "branch", FLAGS_NONE, "branch if V = 1.")
+def _bvs(m):
+    return m.v == 1
+
+
+@op("BVC", "branch", FLAGS_NONE, "branch if V = 0.")
+def _bvc(m):
+    return m.v == 0

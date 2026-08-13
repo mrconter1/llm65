@@ -8,7 +8,8 @@ canonical encoding.
 Deliberate deviations from real 6502 hardware, all of which are stated in the
 spec the model reads:
 
-  * BRK halts. It does not push state or vector through 0xFFFE.
+  * BRK halts. It does not push state or vector through 0xFFFE, and it is
+    1 byte: pc advances past it before the halt.
   * No decimal mode; ADC/SBC are always binary.
   * Only N, Z, C and V exist. No I, D or B.
   * No cycle counting and no interrupts.

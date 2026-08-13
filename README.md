@@ -115,9 +115,9 @@ m.state()                # {'pc': '0x0606', 'a': '0x41', ...}
 
 ## The machine
 
-73 opcodes, 42 mnemonics. Registers `A`, `X`, `Y`, `SP`, `pc`; flags `N`, `Z`,
-`C`, `V`. Addressing: `imm`, `zp`, `zp,X`, `abs`, `abs,X`, `abs,Y`, `(abs)`,
-`(zp),Y`, accumulator, implied, relative.
+144 opcodes, 49 mnemonics. Registers `A`, `X`, `Y`, `SP`, `pc`; flags `N`,
+`Z`, `C`, `V`. Addressing: `imm`, `zp`, `zp,X`, `zp,Y`, `abs`, `abs,X`,
+`abs,Y`, `(abs)`, `(zp,X)`, `(zp),Y`, accumulator, implied, relative.
 
 Memory is a sparse 16-bit space serialised as hex runs, where unlisted
 addresses read `0x00`:
@@ -138,7 +138,8 @@ program produces visible output.
 
 All of these are stated in the rendered spec:
 
-- `BRK` halts. It pushes nothing and uses no vector.
+- `BRK` halts. It pushes nothing and uses no vector, and it is 1 byte here
+  (real hardware effectively skips a padding byte).
 - No decimal mode. `ADC`/`SBC` are always binary.
 - Only `N`, `Z`, `C`, `V` exist. No `I`, `D` or `B`, and no `PHP`/`PLP`.
 - No cycle counting, no interrupts.
@@ -152,8 +153,8 @@ variant only one of them still can.
 ## Interpreters run on it
 
 The machine can host a fetch-decode-execute loop, which `programs/dispatch`
-demonstrates in 53 steps. There is no `(zp,X)` mode for an indexed jump table,
-so dispatch uses the RTS trick: push handler-minus-one, high byte then low,
+demonstrates in 53 steps. `JMP` cannot index into a table (there is no
+`JMP (abs,X)`), so dispatch uses the RTS trick: push handler-minus-one, high byte then low,
 and `RTS` "returns" into the handler, whose own `RTS` unwinds the `JSR` back
 to the fetch loop. That costs about 18 host instructions per guest operation
 with a lean dispatcher, or 30 to 60 with a real 16-bit guest program counter.
@@ -169,9 +170,16 @@ a long loop repeating three instructions.
 | program | steps | stresses |
 |---|---|---|
 | `vector` | 10 | `JMP (abs)` page-boundary bug, in isolation |
+| `logic` | 12 | `AND`/`ORA`/`EOR`, shifts and rotates through `A` |
+| `signs` | 19 | signed arithmetic: `V` and `N` flag discipline |
+| `countdown` | 20 | register transfers, ASCII arithmetic, output port |
+| `stack` | 20 | `PHA`/`PLA` LIFO discipline |
+| `hej` | 43 | `(zp),Y` pointer copy loop |
 | `sum5` | 51 | counted loop, `JSR`/`RTS`, `abs,X` |
 | `dispatch` | 53 | interpreter loop, RTS jump table, output port |
 | `mixed` | 322 | `zp,X` wrapping, `(zp),Y`, rotates through carry, stack |
+| `pi` | 442 | fixed-point long division: pi to 5 decimals |
+| `pi15` | 2650 | the same to 15 decimals - an endurance run |
 
 Each is one JSON file holding its description, assembly listing, assembled
 bytes, and an `expect` block that the test suite enforces. The listing and the
@@ -208,6 +216,7 @@ memory.
 
 ```bash
 python tests/test_machine.py         # self-contained, no dependencies
+python tests/test_flags_doc.py       # flag annotations vs the machine, fuzzed
 python tests/test_vs_py65.py         # differential, needs pip install -e ".[dev]"
 ```
 

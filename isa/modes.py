@@ -38,6 +38,10 @@ ZPX = Mode("zpx", "zp,X", 1,
            "zp,X: address = (operand + X) AND 0xFF. This WRAPS inside page "
            "zero, so operand 0xF0 with X=0x20 addresses 0x0010, not 0x0110.")
 
+ZPY = Mode("zpy", "zp,Y", 1,
+           "zp,Y: address = (operand + Y) AND 0xFF. Wraps inside page zero, "
+           "exactly like zp,X but indexed by Y.")
+
 ABS = Mode("abs", "abs", 2,
            'abs: 2-byte operand, low byte first ("18 06" = 0x0618).')
 
@@ -54,6 +58,12 @@ IND = Mode("ind", "(abs)", 2,
            "page as the low byte, so an operand of 0x10FF takes its high byte "
            "from 0x1000, not from 0x1100.")
 
+INDX = Mode("indx", "(zp,X)", 1,
+            "(zp,X): pointer = (operand + X) AND 0xFF, wrapping inside page "
+            "zero. Read two bytes at [pointer] and [(pointer + 1) AND 0xFF] "
+            "(low,high); that pair is the effective address. The index is "
+            "applied BEFORE the pointer is followed.")
+
 INDY = Mode("indy", "(zp),Y", 1,
             "(zp),Y: read two bytes at [operand] and [(operand + 1) AND 0xFF] "
             "(low,high) to form a base address - note the pointer's high byte "
@@ -65,7 +75,7 @@ REL = Mode("rel", "rel", 1,
            "branch instruction has been fully fetched.")
 
 #: Canonical order, used for display and for stable variant generation.
-ALL = [IMP, ACC, IMM, ZP, ZPX, ABS, ABSX, ABSY, IND, INDY, REL]
+ALL = [IMP, ACC, IMM, ZP, ZPX, ZPY, ABS, ABSX, ABSY, IND, INDX, INDY, REL]
 
 
 def signed(byte: int) -> int:
@@ -83,12 +93,19 @@ def effective_address(mode: Mode, operand: int, m) -> int:
         return operand
     if mode is ZPX:
         return (operand + m.x) & 0xFF
+    if mode is ZPY:
+        return (operand + m.y) & 0xFF
     if mode is ABS:
         return operand
     if mode is ABSX:
         return (operand + m.x) & 0xFFFF
     if mode is ABSY:
         return (operand + m.y) & 0xFFFF
+    if mode is INDX:
+        pointer = (operand + m.x) & 0xFF
+        lo = m.mem.read(pointer)
+        hi = m.mem.read((pointer + 1) & 0xFF)
+        return (hi << 8) | lo
     if mode is INDY:
         lo = m.mem.read(operand)
         hi = m.mem.read((operand + 1) & 0xFF)
