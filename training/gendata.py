@@ -25,7 +25,8 @@ import random
 import numpy as np
 
 from emulator import Machine, Memory
-from isa import ABS, ABSX, ABSY, ACC, CANONICAL, IMM, IMP, IND, INDY, REL, ZP, ZPX
+from isa import (ABS, ABSX, ABSY, ACC, CANONICAL, IMM, IMP, IND, INDX, INDY,
+                 REL, ZP, ZPX, ZPY)
 
 from .encode import (MAX_WRITES, N_HEADS, STATE_TOKENS, encode_delta,
                      encode_state, pages_of)
@@ -108,9 +109,23 @@ def place(machine: Machine, opcode: int, rng: random.Random,
         machine.mem.write((zp + 1) & 0xFF, DATA_PAGE)
         return
 
-    if mode is ZPX and adversarial:
+    if mode is INDX:
+        # the pointer cell is at (operand + X) AND 0xFF; pick the operand so
+        # the cell lands wherever the rng likes, then aim it at the data page.
+        # adversarial pins the cell to 0xFF so the high byte wraps to 0x00.
+        pointer = 0xFF if adversarial else rng.randrange(0x100)
+        machine.mem.write(pc + 1, (pointer - machine.x) & 0xFF)
+        machine.mem.write(pointer, rng.randrange(0x100))
+        machine.mem.write((pointer + 1) & 0xFF, DATA_PAGE)
+        return
+
+    if mode in (ZPX, ZPY) and adversarial:
         machine.mem.write(pc + 1, rng.randrange(0xF0, 0x100))  # forces wrap
-        machine.x = rng.randrange(0x10, 0x40)
+        index = rng.randrange(0x10, 0x40)
+        if mode is ZPX:
+            machine.x = index
+        else:
+            machine.y = index
         return
 
     machine.mem.write(pc + 1, rng.randrange(256))

@@ -35,7 +35,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader, IterableDataset
 
 from emulator import Machine
-from isa import (ABSX, ABSY, CANONICAL, IMM, IND, INDY, REL, ZPX,
+from isa import (ABSX, ABSY, CANONICAL, IMM, IND, INDX, INDY, REL, ZPX, ZPY,
                  effective_address)
 from . import runs
 from .encode import MAX_WRITES, PAGE_SIZE, pages_of
@@ -170,6 +170,12 @@ def flat_scratch(before: Machine) -> list[int]:
         slots[3] = before.mem.read(operand)
         slots[4] = before.mem.read((operand + 1) & 0xFF)
         base = (slots[4] << 8) | slots[3]
+    elif mode is INDX:
+        # X is applied before the hop, so the reads already include it
+        pointer = (operand + before.x) & 0xFF
+        slots[3] = before.mem.read(pointer)
+        slots[4] = before.mem.read((pointer + 1) & 0xFF)
+        base = (slots[4] << 8) | slots[3]
     elif mode is IND:
         slots[3] = before.mem.read(operand)
         slots[4] = before.mem.read((operand & 0xFF00) | ((operand + 1) & 0xFF))
@@ -178,9 +184,9 @@ def flat_scratch(before: Machine) -> list[int]:
         base = operand
     slots[5], slots[6] = base >> 8, base & 0xFF
 
-    if mode in (ZPX, ABSX):
+    if mode in (ZPX, ABSX, INDX):
         slots[7] = before.x
-    elif mode in (ABSY, INDY):
+    elif mode in (ZPY, ABSY, INDY):
         slots[7] = before.y
 
     try:
