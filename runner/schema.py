@@ -15,6 +15,7 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 from emulator import Machine, Memory
+from emulator.memory import OUTPUT_PORT
 
 
 class Flags(BaseModel):
@@ -85,11 +86,22 @@ def apply_delta(current: Machine, delta: StepDelta) -> Machine:
 
 
 def delta_between(before: Machine, after: Machine) -> StepDelta:
-    """Express an emulator step as a StepDelta - the oracle's answer."""
+    """Express an emulator step as a StepDelta - the oracle's answer.
+
+    The output port is the one exception to "only changed bytes": a write
+    there appends to the output stream even when the byte's value is
+    unchanged, so it is always listed. Without this, a program printing
+    "AA" would replay as "A".
+    """
     old, new = before.mem.items(), after.mem.items()
     writes = [Write(addr=f"0x{addr:04X}", value=f"{value:02X}")
               for addr, value in sorted(new.items())
               if old.get(addr, 0) != value]
+    if len(after.mem.output) > len(before.mem.output):
+        port = f"0x{OUTPUT_PORT:04X}"
+        if not any(int(w.addr, 16) == OUTPUT_PORT for w in writes):
+            writes.append(Write(addr=port,
+                                value=f"{after.mem.output[-1]:02X}"))
     state = after.state()
     return StepDelta(writes=writes, cpu=Cpu(**state))
 
@@ -100,7 +112,12 @@ def state_payload(machine: Machine) -> dict:
 
 
 def diff(got: Machine, want: Machine) -> list[str]:
-    """Every field where the claimed state disagrees with the reference."""
+    """Every field where the claimed state disagrees with the reference.
+
+    The output stream is compared too: it is the one thing a write can
+    change without changing memory (same byte to the port twice), and
+    comparing it is what makes the always-list-the-port rule gradeable.
+    """
     out = []
     for name, mine, theirs in [
         ("pc", got.pc, want.pc), ("a", got.a, want.a), ("x", got.x, want.x),
@@ -117,4 +134,8 @@ def diff(got: Machine, want: Machine) -> list[str]:
         mine, theirs = got_mem.get(addr, 0), want_mem.get(addr, 0)
         if mine != theirs:
             out.append(f"mem[0x{addr:04X}]: got {mine:02X} want {theirs:02X}")
+
+    if got.mem.output != want.mem.output:
+        out.append(f"output: got {got.mem.text_output()!r} "
+                   f"want {want.mem.text_output()!r}")
     return out

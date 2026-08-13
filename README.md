@@ -217,6 +217,7 @@ memory.
 ```bash
 python tests/test_machine.py         # self-contained, no dependencies
 python tests/test_flags_doc.py       # flag annotations vs the machine, fuzzed
+python tests/test_delta.py           # the write-delta contract, fuzzed
 python tests/test_vs_py65.py         # differential, needs pip install -e ".[dev]"
 ```
 

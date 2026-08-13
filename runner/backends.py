@@ -31,7 +31,9 @@ Respond with the write delta and the complete new CPU state:
 - `writes`: every memory byte this instruction changed, each as
   {"addr": "0xHHHH", "value": "HH"}. Most instructions change no memory.
   A store or a push changes one byte; JSR changes two. Never list a byte
-  that did not change.
+  that did not change - with ONE exception: a write to 0xF001 is always
+  listed, even if that byte already held the same value, because it
+  appends to the output stream either way.
 - `cpu`: the complete CPU state after the instruction, every field.
 
 Execute exactly one instruction. Nothing else.
