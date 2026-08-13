@@ -6,6 +6,7 @@
     python -m runner suite --model claude-sonnet-5 # the five short programs
     python -m runner all                           # everything, small to large
     python -m runner sum5 dispatch --effort low    # any explicit list
+    python -m runner suite --backend openrouter --model x-ai/grok-4.5
 """
 
 from __future__ import annotations
@@ -17,7 +18,8 @@ from pathlib import Path
 import programs
 from spec.render import render
 
-from .backends import ClaudeBackend, FlakyOracle, OracleBackend
+from .backends import (ClaudeBackend, FlakyOracle, OpenRouterBackend,
+                       OracleBackend)
 from .env import load_env
 from .loop import default_out_dir, run
 
@@ -81,7 +83,8 @@ def main() -> int:
                         help="program name(s), or 'suite' (five short "
                              "programs) or 'all' (everything, small first)")
     parser.add_argument("--backend",
-                        choices=["claude", "oracle", "flaky", "local"],
+                        choices=["claude", "openrouter", "oracle", "flaky",
+                                 "local"],
                         default="claude")
     parser.add_argument("--checkpoint", type=Path, default=None,
                         help="local backend: trained executor checkpoint")
@@ -115,6 +118,12 @@ def main() -> int:
             parser.error("--backend local needs --checkpoint")
         from training.backend import LocalBackend
         backend = LocalBackend(args.checkpoint)
+    elif args.backend == "openrouter":
+        if "/" not in args.model:
+            parser.error("--backend openrouter needs a full slug, e.g. "
+                         "--model deepseek/deepseek-v4-flash-0731")
+        backend = OpenRouterBackend(render(), model=args.model,
+                                    effort=args.effort)
     else:
         backend = ClaudeBackend(render(), model=args.model,
                                 effort=args.effort)

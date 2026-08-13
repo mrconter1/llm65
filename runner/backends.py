@@ -9,6 +9,7 @@ the oracle on a seeded schedule, proving the judge actually catches errors.
 from __future__ import annotations
 
 import json
+import os
 import random
 from dataclasses import dataclass, field
 
@@ -150,4 +151,136 @@ class ClaudeBackend:
 
         return StepResult(delta=response.parsed_output,
                           raw=response.parsed_output.model_dump_json(),
+                          usage=usage)
+
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+
+
+def strict_schema(model_cls) -> dict:
+    """Pydantic's JSON schema, tightened for strict structured outputs.
+
+    OpenAI-style strict mode wants every object closed and every property
+    required; pydantic emits neither by default. Derived from StepDelta
+    rather than hand-written so the two backends can never pin different
+    contracts.
+    """
+    schema = model_cls.model_json_schema()
+
+    def tighten(node) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "object" and "properties" in node:
+                node["additionalProperties"] = False
+                node["required"] = list(node["properties"])
+            for value in node.values():
+                tighten(value)
+        elif isinstance(node, list):
+            for value in node:
+                tighten(value)
+
+    tighten(schema)
+    return schema
+
+
+class OpenRouterBackend:
+    """One API call per instruction through OpenRouter, a fresh session
+    every time - any model on the router, same contract as ClaudeBackend.
+
+    The response is pinned to the StepDelta schema with OpenAI-style
+    structured outputs, and require_parameters excludes providers that
+    cannot honour response_format - so a format failure means the model
+    failed, not that the transport quietly dropped the schema.
+
+    Anthropic models get an explicit cache breakpoint on the system prompt;
+    OpenAI, Gemini and DeepSeek cache implicitly. For anything else, check
+    the per-step cache_read numbers before committing to a long run.
+    """
+
+    def __init__(self, spec: str, model: str, effort: str | None = None):
+        import httpx
+
+        key = os.environ.get("OPENROUTER_API_KEY")
+        if not key:
+            raise SystemExit("OPENROUTER_API_KEY is not set - add it to .env")
+        self._client = httpx.Client(
+            timeout=180.0,
+            headers={"Authorization": f"Bearer {key}",
+                     "HTTP-Referer": "https://github.com/llm65",
+                     "X-Title": "llm65"})
+        self._httpx = httpx
+
+        if model.startswith("anthropic/"):
+            system: object = [{"type": "text", "text": spec + TASK,
+                               "cache_control": {"type": "ephemeral"}}]
+        else:
+            system = spec + TASK
+        self._system = system
+
+        self.model = model
+        self.effort = effort
+        slug = model.replace("/", "-").replace(":", "-")
+        self.name = slug if effort is None else f"{slug}-{effort}"
+
+    def step(self, machine: Machine) -> StepResult:
+        payload = json.dumps(state_payload(machine), indent=1)
+        body = {
+            "model": self.model,
+            "max_tokens": 16000,
+            "messages": [{"role": "system", "content": self._system},
+                         {"role": "user", "content": payload}],
+            "response_format": {"type": "json_schema", "json_schema": {
+                "name": "step_delta", "strict": True,
+                "schema": strict_schema(StepDelta)}},
+            "provider": {"require_parameters": True},
+            "usage": {"include": True},
+        }
+        if self.effort is not None:
+            # the unified reasoning knob only knows three levels
+            level = {"xhigh": "high", "max": "high"}.get(self.effort,
+                                                         self.effort)
+            body["reasoning"] = {"effort": level}
+
+        try:
+            response = self._client.post(OPENROUTER_URL, json=body)
+        except self._httpx.HTTPError as error:
+            return StepResult(delta=None, error=f"transport: {error}")
+        if response.status_code != 200:
+            return StepResult(delta=None,
+                              error=f"http {response.status_code}: "
+                                    f"{response.text[:300]}")
+
+        data = response.json()
+        if "error" in data:
+            return StepResult(delta=None,
+                              error=f"api: {str(data['error'])[:300]}")
+
+        raw_usage = data.get("usage") or {}
+        details = raw_usage.get("prompt_tokens_details") or {}
+        usage = {
+            "input": raw_usage.get("prompt_tokens", 0),
+            "output": raw_usage.get("completion_tokens", 0),
+            "cache_read": details.get("cached_tokens", 0),
+            "cache_write": 0,
+        }
+        if raw_usage.get("cost") is not None:
+            usage["cost"] = raw_usage["cost"]
+
+        choice = (data.get("choices") or [{}])[0]
+        message = choice.get("message") or {}
+        if message.get("refusal"):
+            return StepResult(delta=None, error="refusal", usage=usage)
+        if choice.get("finish_reason") == "length":
+            return StepResult(delta=None, error="max_tokens", usage=usage)
+
+        text = (message.get("content") or "").strip()
+        if text.startswith("```"):
+            text = text.strip("`")
+            text = text[text.index("{"):text.rindex("}") + 1]
+        try:
+            delta = StepDelta.model_validate_json(text)
+        except Exception as error:
+            return StepResult(delta=None, raw=text[:500],
+                              error=f"unparseable: {str(error)[:200]}",
+                              usage=usage)
+        return StepResult(delta=delta, raw=delta.model_dump_json(),
                           usage=usage)
