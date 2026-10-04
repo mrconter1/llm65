@@ -54,7 +54,7 @@ from pydantic import BaseModel
 
 from emulator import Machine, Memory
 from isa import (ABS, ABSX, ABSY, ACC, CANONICAL, IMM, IMP, IND, INDX, INDY,
-                 REL, ZP, ZPX, ZPY, UnknownOpcode)
+                 ISA, REL, ZP, ZPX, ZPY, UnknownOpcode, make_variant)
 
 from .schema import Cpu, Write
 
@@ -70,14 +70,11 @@ CODE_LIMIT = 0x4000      # code never runs at or past this (~13 kB: room for 3,0
 MAX_VISITS = 3           # times any one instruction address may execute
 MAX_TRIES = 20_000
 
-#: Opcodes the generator draws from: everything except BRK (placed only at
-#: the end), JMP (abs) and RTS (would send the pc anywhere) and JSR (an
-#: unmatched return is the same problem). Control flow comes from branches
-#: and forward JMPs, generated separately.
-EXCLUDED = {0x00, 0x6C, 0x60, 0x20, 0x4C}
-POOL = sorted(b for b in CANONICAL.table if b not in EXCLUDED
-              and CANONICAL.table[b][1] is not REL)
-BRANCHES = sorted(b for b, (_, mode) in CANONICAL.table.items() if mode is REL)
+#: Instructions the generator never draws at random: BRK, JMP (abs) and RTS
+#: (would send the pc anywhere) and JSR (an unmatched return is the same
+#: problem). Control flow comes from branches and forward JMPs, generated
+#: separately. Named by mnemonic, so the same rule holds in any variant.
+EXCLUDED = {"BRK", "RTS", "JSR", "JMP"}
 STORES = {"STA", "STX", "STY", "INC", "DEC", "ASL", "LSR", "ROL", "ROR"}
 SELF_MOD = "self-mod"     # _operand's marker for a store aimed at code
 BACKWARD = 0.0            # share of branches that jump back. 0: a taken backward
@@ -106,7 +103,31 @@ LOOKAHEAD = 96           # bytes of code kept generated ahead of the pc
 #: target: rewriting its operand or (same-length) opcode keeps every access
 #: inside the zero page, so it cannot redirect a store into the code.
 CONTAINED = (IMM, ZP, ZPX, ZPY, IMP, ACC)
-SAFE_RESULTS = {b for b in POOL if CANONICAL.table[b][1] in CONTAINED}
+
+
+class Encoding:
+    """The byte-level facts the generator needs, for one ISA (the canonical
+    6502 or a scrambled variant): which bytes to draw, which are branches,
+    where JMP abs lives, which bytes are safe self-modification results."""
+
+    def __init__(self, isa: ISA):
+        self.isa = isa
+        table = isa.table
+        self.pool = sorted(b for b, (m, mode) in table.items()
+                           if m not in EXCLUDED and mode is not REL)
+        self.branches = sorted(b for b, (_, mode) in table.items() if mode is REL)
+        self.jmp_abs = next(b for b, (m, mode) in table.items()
+                            if m == "JMP" and mode is ABS)
+        self.safe_results = {b for b in self.pool if table[b][1] in CONTAINED}
+
+
+ENCODINGS: dict[str, Encoding] = {}
+
+
+def encoding(isa: ISA) -> Encoding:
+    if isa.name not in ENCODINGS:
+        ENCODINGS[isa.name] = Encoding(isa)
+    return ENCODINGS[isa.name]
 
 
 def _data_image(rng: random.Random) -> dict[int, int]:
@@ -147,8 +168,8 @@ def _operand(rng: random.Random, mode, mnemonic: str, code_end: int):
 class _Stream:
     """The code laid down so far, with what the self-mod chooser needs."""
 
-    def __init__(self, rng: random.Random, image: dict[int, int]):
-        self.rng, self.image = rng, image
+    def __init__(self, rng: random.Random, image: dict[int, int], enc: Encoding):
+        self.rng, self.image, self.enc = rng, image, enc
         self.end = CODE
         self.starts: list[int] = []
         self.size: dict[int, int] = {}       # start -> length
@@ -159,7 +180,7 @@ class _Stream:
         """Lay down one chunk. Branches and JMPs only go forward inside the
         chunk or to its end (the next chunk's first instruction), apart
         from the occasional short backward branch."""
-        rng, image = self.rng, self.image
+        rng, image, enc = self.rng, self.image, self.enc
         first, base = self.end, len(self.starts)
         local: list[int] = []
         pending: list[tuple[int, int, bool]] = []
@@ -168,7 +189,7 @@ class _Stream:
             local.append(pc)
             roll = rng.random()
             if roll < 0.12:
-                image[pc] = rng.choice(BRANCHES)
+                image[pc] = rng.choice(enc.branches)
                 if rng.random() < BACKWARD and base + i > 3:
                     back = rng.randrange(max(0, base + i - 8), base + i)
                     pending.append((pc + 1, -1 - back, False))
@@ -176,12 +197,12 @@ class _Stream:
                     pending.append((pc + 1, i + rng.randrange(2, 8), False))
                 size = 2
             elif roll < 0.15:
-                image[pc] = 0x4C                 # JMP abs, forward
+                image[pc] = enc.jmp_abs          # JMP abs, forward
                 pending.append((pc + 1, i + rng.randrange(2, 10), True))
                 size = 3
             else:
-                opcode = rng.choice(POOL)
-                mnemonic, mode = CANONICAL.table[opcode]
+                opcode = rng.choice(enc.pool)
+                mnemonic, mode = enc.isa.table[opcode]
                 image[pc] = opcode
                 operand = _operand(rng, mode, mnemonic, max(CODE + 1, pc))
                 if operand is SELF_MOD:
@@ -212,8 +233,8 @@ class _Stream:
     def aim(self, store_pc: int, m: Machine, executed: set[int]) -> int:
         """Choose the target of the self-mod store about to run at store_pc,
         knowing the value it will write."""
-        rng = self.rng
-        mnemonic, _ = CANONICAL.table[m.mem.read(store_pc)]
+        rng, table = self.rng, self.enc.isa.table
+        mnemonic, _ = table[m.mem.read(store_pc)]
         ahead = [s for s in self.starts
                  if store_pc + 3 < s < self.end and s in self.contained
                  and s not in executed and s not in self.pending_stores]
@@ -221,8 +242,8 @@ class _Stream:
         if rng.random() < OPCODE_HIT:
             for s in ahead:
                 result = _rmw_result(mnemonic, m, m.mem.read(s))
-                if (result in SAFE_RESULTS and result != m.mem.read(s)
-                        and 1 + CANONICAL.table[result][1].operand_bytes == self.size[s]):
+                if (result in self.enc.safe_results and result != m.mem.read(s)
+                        and 1 + table[result][1].operand_bytes == self.size[s]):
                     return s                     # rewrite the opcode itself
         for s in ahead:
             if self.size[s] > 1:
@@ -253,11 +274,12 @@ def _rmw_result(mnemonic: str, m: Machine, value: int) -> int:
     raise ValueError(mnemonic)
 
 
-def generate(rng: random.Random, steps: int) -> dict[int, int] | None:
+def generate(rng: random.Random, steps: int,
+             isa: ISA = CANONICAL) -> dict[int, int] | None:
     """Lay down code ahead of a running machine for `steps` instructions.
     Returns the start image, or None if the run went wrong on the way."""
     image = _data_image(rng)
-    stream = _Stream(rng, image)
+    stream = _Stream(rng, image, encoding(isa))
     stream.extend()                          # first chunk, before the copy
     m = Machine(Memory(dict(image)))
     executed: set[int] = set()
@@ -274,7 +296,7 @@ def generate(rng: random.Random, steps: int) -> dict[int, int] | None:
             sync(*stream.extend())
         pc = m.pc
         if pc in stream.pending_stores:
-            entry = CANONICAL.table.get(m.mem.read(pc))
+            entry = isa.table.get(m.mem.read(pc))
             if entry is None or entry[0] not in STORES:
                 return None                  # the store itself was rewritten
             target = stream.aim(pc, m, executed)
@@ -283,11 +305,11 @@ def generate(rng: random.Random, steps: int) -> dict[int, int] | None:
                 image[pc + 1 + k] = byte
                 m.mem.write(pc + 1 + k, byte)
         try:
-            CANONICAL.decode(m.mem.read(pc), pc)
+            isa.decode(m.mem.read(pc), pc)
         except UnknownOpcode:
             return None
         executed.add(pc)
-        m.step()
+        m.step(isa)
         if m.halted:
             return None
     for pc in list(stream.pending_stores):       # never ran: aim at data
@@ -321,10 +343,10 @@ def changed_bytes(start: dict[int, int], m: Machine) -> dict[int, int]:
     return out
 
 
-def describe(m: Machine) -> str:
-    byte = m.mem.read(m.pc)
-    op, mode = CANONICAL.decode(byte, m.pc)
-    return f"{op.mnemonic} {mode.notation}".strip()
+def describe(m: Machine, isa: ISA = CANONICAL) -> str:
+    """The instruction at pc, in the ISA's own names."""
+    op, mode = isa.decode(m.mem.read(m.pc), m.pc)
+    return f"{isa.display(op.mnemonic)} {mode.notation}".strip()
 
 
 @dataclass
@@ -348,7 +370,8 @@ class Trial:
 
 
 def trial(image: dict[int, int], checkpoints: list[int],
-          flip_at: int | None = None, flip=None) -> Trial:
+          flip_at: int | None = None, flip=None,
+          isa: ISA = CANONICAL) -> Trial:
     """Run exactly max(checkpoints) instructions under the filters' watch,
     snapshotting at each checkpoint. Nothing after the last one matters."""
     mem = _Watched(image)
@@ -368,13 +391,13 @@ def trial(image: dict[int, int], checkpoints: list[int],
         if visits[pc] > MAX_VISITS:
             return Trial(False, "loops")
         try:
-            text = describe(m)
-            _, mode = CANONICAL.decode(mem.read(pc), pc)
+            text = describe(m, isa)
+            _, mode = isa.decode(mem.read(pc), pc)
         except UnknownOpcode:
             return Trial(False, "unknown opcode")
         if any(a in mem.rewritten for a in range(pc, pc + 1 + mode.operand_bytes)):
             self_mod += 1
-        m.step()
+        m.step(isa)
         if step in wanted:
             snapshots.append(Snapshot(step, m.state(), changed_bytes(image, m),
                                       pc, text))
@@ -383,7 +406,8 @@ def trial(image: dict[int, int], checkpoints: list[int],
 
 
 def _sensitive(image: dict[int, int], checkpoints: list[int],
-               final: Snapshot, rng: random.Random) -> bool:
+               final: Snapshot, rng: random.Random,
+               isa: ISA = CANONICAL) -> bool:
     """Flip one bit early (in A or a work byte); the state at the last
     checkpoint must change in at least two of three trials."""
     steps = max(checkpoints)
@@ -397,7 +421,7 @@ def _sensitive(image: dict[int, int], checkpoints: list[int],
             addr, bit = WORK + rng.randrange(SCRATCH), 1 << rng.randrange(8)
             def flip(m, addr=addr, bit=bit):
                 m.mem.write(addr, m.mem.read(addr) ^ bit)
-        t = trial(image, checkpoints, flip_at=at, flip=flip)
+        t = trial(image, checkpoints, flip_at=at, flip=flip, isa=isa)
         if not t.ok:
             changed += 1                 # diverged into a crash: changed
             continue
@@ -418,36 +442,40 @@ class Item:
     self_mod_executed: int
     max_visits: int
     tries: int
+    isa: ISA = CANONICAL
 
 
-def make_item(rng: random.Random, rung: int, index: int) -> Item:
+def make_item(rng: random.Random, rung: int, index: int,
+              isa: ISA = CANONICAL) -> Item:
     checkpoints = [rung // 2, rung]
     min_self_mod = max(2, rung // 50)
     min_changed = min(40, max(6, rung // 8))
     for tries in range(1, MAX_TRIES + 1):
-        image = generate(rng, rung)
+        image = generate(rng, rung, isa)
         if image is None:
             continue
-        t = trial(image, checkpoints)    # the real check, from the fixed image
+        t = trial(image, checkpoints, isa=isa)   # the real check, from the image
         if not t.ok:
             continue
         if t.self_mod_executed < min_self_mod:
             continue
         if len(t.snapshots[-1].memory) < min_changed:
             continue
-        if not _sensitive(image, checkpoints, t.snapshots[-1], rng):
+        if not _sensitive(image, checkpoints, t.snapshots[-1], rng, isa):
             continue
         return Item(id=f"chaos-{rung}-{index}", rung=rung,
                     checkpoints=checkpoints, image=image,
                     start=Machine(Memory(image)), keys=t.snapshots,
                     self_mod_executed=t.self_mod_executed,
-                    max_visits=t.max_visits, tries=tries)
+                    max_visits=t.max_visits, tries=tries, isa=isa)
     raise RuntimeError(f"no chaos program for rung {rung} in {MAX_TRIES} tries")
 
 
-def make_items(rungs: list[int], per_rung: int, seed: int) -> list[Item]:
+def make_items(rungs: list[int], per_rung: int, seed: int,
+               isa: ISA = CANONICAL) -> list[Item]:
     rng = random.Random(seed)
-    return [make_item(rng, rung, i) for rung in rungs for i in range(per_rung)]
+    return [make_item(rng, rung, i, isa) for rung in rungs
+            for i in range(per_rung)]
 
 
 # -- the ask ------------------------------------------------------------------
@@ -471,8 +499,9 @@ Answer with one snapshot per requested step count, in the same order:
 - `memory`: every memory byte whose value at that point differs from its
   value in the starting state, each as {"addr": "0xHHHH", "value": "HH"}.
   A byte written but holding its starting value again is not listed.
-- `last_pc` and `last_instruction`: the address and the instruction (e.g.
-  "LDA (zp),Y") that was executed as that step.
+- `last_pc` and `last_instruction`: the address and the instruction, as
+  mnemonic and addressing mode from the instruction table, that was
+  executed as that step.
 """
 
 
@@ -546,14 +575,15 @@ def grade(item: Item, answer: ChaosAnswer) -> dict:
 
 # -- offline backends ---------------------------------------------------------
 
-def _snapshot_answers(machine: Machine, steps: list[int]) -> ChaosAnswer:
+def _snapshot_answers(machine: Machine, steps: list[int],
+                      isa: ISA = CANONICAL) -> ChaosAnswer:
     start = machine.mem.items()
     m = machine.copy()
     out, done = [], 0
     for target in steps:
         while done < target:
-            pc, text = m.pc, describe(m)
-            m.step()
+            pc, text = m.pc, describe(m, isa)
+            m.step(isa)
             done += 1
         out.append(SnapshotAnswer(
             step=target, cpu=Cpu(**m.state()),
@@ -566,20 +596,24 @@ def _snapshot_answers(machine: Machine, steps: list[int]) -> ChaosAnswer:
 class OracleChaos:
     name = "oracle"
 
+    def __init__(self, isa: ISA = CANONICAL):
+        self.isa = isa
+
     def step(self, machine: Machine, extra: dict | None = None):
         from .backends import StepResult
         return StepResult(delta=_snapshot_answers(
-            machine, extra["report_after_steps"]))
+            machine, extra["report_after_steps"], self.isa))
 
 
 class FlakyChaos:
     name = "flaky"
 
-    def __init__(self, error_rate: float = 0.5, seed: int = 0):
-        self.error_rate, self._rng = error_rate, random.Random(seed)
+    def __init__(self, error_rate: float = 0.5, seed: int = 0,
+                 isa: ISA = CANONICAL):
+        self.error_rate, self._rng, self.isa = error_rate, random.Random(seed), isa
 
     def step(self, machine: Machine, extra: dict | None = None):
-        result = OracleChaos().step(machine, extra)
+        result = OracleChaos(self.isa).step(machine, extra)
         if self._rng.random() < self.error_rate:
             end = result.delta.snapshots[-1]
             if end.memory and self._rng.random() < 0.7:
@@ -592,9 +626,9 @@ class FlakyChaos:
 
 # -- the run ------------------------------------------------------------------
 
-def _provenance() -> dict:
+def _provenance(isa: ISA = CANONICAL) -> dict:
     from spec.render import render
-    prompt = render() + TASK
+    prompt = render(isa) + TASK
     try:
         commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
                                 capture_output=True, text=True,
@@ -647,15 +681,17 @@ def ask(backend, item: Item, retries: int = 3) -> dict:
 
 
 def run(backend, rungs: list[int], per_rung: int, seed: int, out_dir: Path,
-        concurrency: int = 2) -> dict:
+        concurrency: int = 2, isa: ISA = CANONICAL) -> dict:
     t0 = time.perf_counter()
-    items = make_items(rungs, per_rung, seed)
-    print(f"chaos exam: {len(items)} programs, state asked after {rungs} steps "
+    items = make_items(rungs, per_rung, seed, isa)
+    print(f"chaos exam ({isa.name} ISA): {len(items)} programs, "
+          f"state asked after {rungs} steps "
           f"(generated in {time.perf_counter() - t0:.1f}s), {backend.name}",
           flush=True)
     out_dir.mkdir(parents=True, exist_ok=True)
-    meta = {"mode": "chaos", "backend": backend.name, "rungs": rungs,
-            "per_rung": per_rung, "seed": seed, **_provenance(),
+    meta = {"mode": "chaos", "backend": backend.name, "isa": isa.name,
+            "rungs": rungs, "per_rung": per_rung, "seed": seed,
+            **_provenance(isa),
             "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
@@ -727,31 +763,36 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=2)
     parser.add_argument("--max-tokens", type=int, default=64000)
+    parser.add_argument("--variant", type=int, default=None, metavar="SEED",
+                        help="run in a scrambled instruction set: every opcode "
+                             "byte and mnemonic permuted (isa/variant.py)")
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
+    isa = CANONICAL if args.variant is None else make_variant(args.variant)
     rungs = [int(r) for r in args.rungs.split(",")]
     if any(not 10 <= r <= 3000 for r in rungs):
         parser.error("rungs must be 10..3000 steps")
     common = dict(task=TASK, schema=ChaosAnswer, max_tokens=args.max_tokens,
                   timeout=3600.0)
     if args.backend == "oracle":
-        backend = OracleChaos()
+        backend = OracleChaos(isa)
     elif args.backend == "flaky":
-        backend = FlakyChaos(seed=args.seed)
+        backend = FlakyChaos(seed=args.seed, isa=isa)
     elif args.backend == "openrouter":
         if "/" not in args.model:
             parser.error("--backend openrouter needs a full slug")
-        backend = OpenRouterBackend(render(), model=args.model,
+        backend = OpenRouterBackend(render(isa), model=args.model,
                                     effort=args.effort, **common)
     else:
-        backend = ClaudeBackend(render(), model=args.model, effort=args.effort,
-                                **common)
+        backend = ClaudeBackend(render(isa), model=args.model,
+                                effort=args.effort, **common)
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    out_dir = args.out or Path("results") / f"{stamp}-chaos-{backend.name}"
+    tag = "" if args.variant is None else f"-v{args.variant}"
+    out_dir = args.out or Path("results") / f"{stamp}-chaos{tag}-{backend.name}"
     report = run(backend, rungs, args.per_rung, args.seed, out_dir,
-                 concurrency=args.concurrency)
+                 concurrency=args.concurrency, isa=isa)
     print(f"logs: {out_dir}\n\n{table(report)}")
     return 0
 

@@ -273,6 +273,31 @@ must change the state at X. Programs of 50 to 3,000 steps generate in under
 a second; `tests/test_chaos.py` runs them against py65 in lockstep with code
 and data compared every step.
 
+## Scrambled instruction sets
+
+`isa/variant.py` builds a variant from a seed: every opcode moves to a new
+byte (a derangement; only BRK stays at 0x00 so unwritten memory still
+halts) and every mnemonic gets a random three-letter name that is no real
+6502 mnemonic. Semantics, modes and flags are untouched. The spec renders
+the variant's names and bytes, rules text included, so nothing points back
+to the 6502 a model has memorised:
+
+```
+ECW  A = value.   N,Z   20 imm(2)  F2 zp(2)  32 zp,X(2)  6C abs(3) ...
+FLY:    the return address is the address of the byte AFTER the 3-byte FLY
+```
+
+Chaos mode generates natively in a variant, so even the opcodes the program
+writes into itself at run time are variant opcodes:
+
+```bash
+python -m runner.chaos --variant 1 --backend oracle
+python -m runner.chaos --variant 1 --backend openrouter --model openai/gpt-6-astra --effort high --rungs 50,100,250
+```
+
+Same `--seed`, same programs' shape across variants is not guaranteed; the
+comparison is canonical vs variant at the same rungs and per-rung counts.
+
 ## Viewer
 
 ```bash
@@ -314,4 +339,6 @@ lockstep, and each program's declared `expect` block enforced.
 
 This is a regression net rather than the project's correctness story. py65
 only knows canonical 6502, so it can say nothing about a permuted variant.
-That job belongs to the variant-equivalence test, once `variant.py` exists.
+That job belongs to `tests/test_variant.py`: every variant opcode is run from
+random states against its canonical twin (registers, flags and memory must
+match), and the rendered variant spec must name no canonical mnemonic.
