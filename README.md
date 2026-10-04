@@ -450,6 +450,17 @@ OpenRouter, with the printed reasoning tokens confirming zero.
   single byte.
 - Memorised encodings are not what carries it: the scrambled ISA scored the
   same.
+- Chaos separates models where single steps cannot. On identical programs:
+  up to 250 steps Claude Opus 5.5 solved 6/6 ($1.59) and GPT Astra 5/6
+  ($3.23), while Gemini 3.6 Flash solved 0/4 already at 50-100 steps while
+  spending 4-7 times the tokens. At 500 steps Opus solved 3/6 and Astra 2/3
+  (each missing a different one of the three both ran): the two are in the
+  same class, and 500 steps is the edge for both. Most misses at 500 are one
+  or two bytes from exact. Telling Opus and Astra apart needs 10+ programs
+  each around 500 steps.
+- Opus 5.5 refused 4 of its 15 chaos requests outright and answered the same
+  prompt on retry; Astra and Gemini refused none. Its scores rely on the
+  harness retrying.
 
 ### Known issues with these results
 
