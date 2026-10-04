@@ -14,6 +14,7 @@ cleanly.
 
 from __future__ import annotations
 
+import re
 import sys
 import textwrap
 from pathlib import Path
@@ -21,6 +22,12 @@ from pathlib import Path
 from isa import CANONICAL, GROUPS, ISA, OPS
 
 TEMPLATE = Path(__file__).with_name("rules.md.tmpl")
+
+#: Mnemonics the rules text names. Under a variant they are renamed in the
+#: rules too, or the prose would hand over the scrambled mapping. ("AND"
+#: is left alone: in the rules it is the boolean operator, not the opcode.)
+RULE_MNEMONICS = ["JSR", "RTS", "BRK", "BIT", "ADC", "SBC", "CMP", "CPX",
+                  "CPY"]
 
 def encoding_cell(byte: int, mode) -> str:
     """One encoding, e.g. "A9 imm(2)", "E8(1)", "0A A(1)"."""
@@ -86,6 +93,9 @@ def render_addressing(isa: ISA = CANONICAL) -> str:
 
 def render(isa: ISA = CANONICAL) -> str:
     text = TEMPLATE.read_text(encoding="utf-8")
+    if isa.names:
+        for mnemonic in RULE_MNEMONICS:
+            text = re.sub(r"\b" + mnemonic + r"\b", isa.display(mnemonic), text)
     text = text.replace("{{ADDRESSING}}", render_addressing(isa))
     text = text.replace("{{INSTRUCTIONS}}", render_instructions(isa))
     return text

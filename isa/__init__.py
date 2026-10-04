@@ -10,10 +10,12 @@ from .modes import (ABS, ABSX, ABSY, ACC, IMM, IMP, IND, INDX, INDY, REL, ZP,
                     ZPX, ZPY, Mode, effective_address, signed)
 from .ops import OPS, Op
 from .table import CANONICAL, GROUPS, ISA, UnknownOpcode
+from .variant import make_variant
 
 __all__ = [
     "ABS", "ABSX", "ABSY", "ACC", "IMM", "IMP", "IND", "INDX", "INDY", "REL",
     "ZP", "ZPX", "ZPY", "Mode", "effective_address", "signed",
     "OPS", "Op",
     "CANONICAL", "GROUPS", "ISA", "UnknownOpcode",
+    "make_variant",
 ]
