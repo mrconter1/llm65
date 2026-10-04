@@ -123,8 +123,11 @@ class ClaudeBackend:
         self.effort = effort
         self.name = model if effort is None else f"{model}-{effort}"
 
-    def step(self, machine: Machine) -> StepResult:
-        payload = json.dumps(state_payload(machine), indent=1)
+    def step(self, machine: Machine, extra: dict | None = None) -> StepResult:
+        # extra: fields a mode adds to the state payload (e.g. chaos mode's
+        # "report the state after these step counts")
+        payload = json.dumps({**state_payload(machine), **(extra or {})},
+                             indent=1)
         kwargs = {}
         if self.effort is not None:
             kwargs["output_config"] = {"effort": self.effort}
@@ -231,8 +234,11 @@ class OpenRouterBackend:
         slug = model.replace("/", "-").replace(":", "-")
         self.name = slug if effort is None else f"{slug}-{effort}"
 
-    def step(self, machine: Machine) -> StepResult:
-        payload = json.dumps(state_payload(machine), indent=1)
+    def step(self, machine: Machine, extra: dict | None = None) -> StepResult:
+        # extra: fields a mode adds to the state payload (e.g. chaos mode's
+        # "report the state after these step counts")
+        payload = json.dumps({**state_payload(machine), **(extra or {})},
+                             indent=1)
         body = {
             "model": self.model,
             "max_tokens": self._max_tokens,
