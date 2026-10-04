@@ -60,10 +60,40 @@ from .schema import Cpu, Write
 
 # -- layout -----------------------------------------------------------------
 
-WORK = 0x0000            # 32 bytes of zero page the program churns
-WORK_SIZE = 0x20
-POINTERS = 0x0010        # 8 pointer pairs inside the work area
-DATA = 0x0200            # 256 random bytes, read and written
+WORK = 0x0000            # zero page the program churns: scratch, then pointers
+DATA = 0x0200            # random data pages, read and written
+
+
+@dataclass(frozen=True)
+class Profile:
+    """Difficulty knobs. The defaults are the original chaos programs: same
+    seed, same programs, so every knob left at its default draws no extra
+    random numbers. "hard" (see PROFILES) turns them up together.
+
+    scratch      zero-page bytes instructions address directly; the 8
+                 pointer pairs follow right after
+    data_pages   256-byte pages of random data from DATA on: more memory to
+                 keep straight, most of it decoy
+    """
+
+    name: str = "normal"
+    scratch: int = 0x10
+    data_pages: int = 1
+
+    @property
+    def pointers(self) -> int:
+        return WORK + self.scratch
+
+    @property
+    def work_size(self) -> int:
+        return self.scratch + 16
+
+    @property
+    def data_size(self) -> int:
+        return 256 * self.data_pages
+
+
+NORMAL = Profile()
 CODE = 0x0600
 CODE_LIMIT = 0x4000      # code never runs at or past this (~13 kB: room for 3,000+ steps)
 
@@ -81,7 +111,6 @@ BACKWARD = 0.0            # share of branches that jump back. 0: a taken backwar
                           # branch nearly always loops forever in random code, so
                           # long programs were impossible; execution is forward-only
 OPCODE_HIT = 0.40         # share of self-mod stores that try to rewrite an opcode
-SCRATCH = 0x10            # zero-page operands stay below the pointer pairs
 
 
 # -- generation ---------------------------------------------------------------
@@ -130,36 +159,37 @@ def encoding(isa: ISA) -> Encoding:
     return ENCODINGS[isa.name]
 
 
-def _data_image(rng: random.Random) -> dict[int, int]:
+def _data_image(rng: random.Random, prof: Profile) -> dict[int, int]:
     image: dict[int, int] = {}
-    for i in range(WORK_SIZE):
+    for i in range(prof.work_size):
         image[WORK + i] = rng.randrange(256)
-    for p in range(8):                       # pointers into the data page
-        target = DATA + rng.randrange(256)
-        image[POINTERS + 2 * p] = target & 0xFF
-        image[POINTERS + 2 * p + 1] = target >> 8
-    for i in range(256):
+    for p in range(8):                       # pointers into the data pages
+        target = DATA + rng.randrange(prof.data_size)
+        image[prof.pointers + 2 * p] = target & 0xFF
+        image[prof.pointers + 2 * p + 1] = target >> 8
+    for i in range(prof.data_size):
         image[DATA + i] = rng.randrange(256)
     return image
 
 
-def _operand(rng: random.Random, mode, mnemonic: str, code_end: int):
+def _operand(rng: random.Random, mode, mnemonic: str, code_end: int,
+             prof: Profile = NORMAL):
     """Operand bytes, or SELF_MOD for a store whose target is chosen later."""
     if mode in (IMP, ACC):
         return []
     if mode is IMM:
         return [rng.randrange(256)]
     if mode in (ZP, ZPX, ZPY):
-        return [rng.randrange(SCRATCH)]
+        return [rng.randrange(prof.scratch)]
     if mode in (INDX, INDY):
-        return [POINTERS + 2 * rng.randrange(8)]
+        return [prof.pointers + 2 * rng.randrange(8)]
     roll = rng.random()
     if mnemonic in STORES and mode is ABS and roll < 0.45:
         return SELF_MOD
     if roll < 0.65 or (mnemonic in STORES and roll >= 0.85):
-        target = DATA + rng.randrange(256)
+        target = DATA + rng.randrange(prof.data_size)
     elif roll < 0.85:
-        target = WORK + rng.randrange(SCRATCH)
+        target = WORK + rng.randrange(prof.scratch)
     else:
         target = rng.randrange(CODE, code_end)   # reads may inspect code
     return [target & 0xFF, target >> 8]
@@ -168,8 +198,9 @@ def _operand(rng: random.Random, mode, mnemonic: str, code_end: int):
 class _Stream:
     """The code laid down so far, with what the self-mod chooser needs."""
 
-    def __init__(self, rng: random.Random, image: dict[int, int], enc: Encoding):
-        self.rng, self.image, self.enc = rng, image, enc
+    def __init__(self, rng: random.Random, image: dict[int, int], enc: Encoding,
+                 prof: Profile = NORMAL):
+        self.rng, self.image, self.enc, self.prof = rng, image, enc, prof
         self.end = CODE
         self.starts: list[int] = []
         self.size: dict[int, int] = {}       # start -> length
@@ -204,7 +235,8 @@ class _Stream:
                 opcode = rng.choice(enc.pool)
                 mnemonic, mode = enc.isa.table[opcode]
                 image[pc] = opcode
-                operand = _operand(rng, mode, mnemonic, max(CODE + 1, pc))
+                operand = _operand(rng, mode, mnemonic, max(CODE + 1, pc),
+                                   self.prof)
                 if operand is SELF_MOD:
                     self.pending_stores.add(pc)
                     operand = [0, 0]
@@ -248,7 +280,7 @@ class _Stream:
         for s in ahead:
             if self.size[s] > 1:
                 return s + 1                     # rewrite its operand
-        return DATA + rng.randrange(256)         # nothing suitable ahead
+        return DATA + rng.randrange(self.prof.data_size)   # nothing suitable ahead
 
 
 def _rmw_result(mnemonic: str, m: Machine, value: int) -> int:
@@ -274,12 +306,12 @@ def _rmw_result(mnemonic: str, m: Machine, value: int) -> int:
     raise ValueError(mnemonic)
 
 
-def generate(rng: random.Random, steps: int,
-             isa: ISA = CANONICAL) -> dict[int, int] | None:
+def generate(rng: random.Random, steps: int, isa: ISA = CANONICAL,
+             prof: Profile = NORMAL) -> dict[int, int] | None:
     """Lay down code ahead of a running machine for `steps` instructions.
     Returns the start image, or None if the run went wrong on the way."""
-    image = _data_image(rng)
-    stream = _Stream(rng, image, encoding(isa))
+    image = _data_image(rng, prof)
+    stream = _Stream(rng, image, encoding(isa), prof)
     stream.extend()                          # first chunk, before the copy
     m = Machine(Memory(dict(image)))
     executed: set[int] = set()
@@ -313,7 +345,7 @@ def generate(rng: random.Random, steps: int,
         if m.halted:
             return None
     for pc in list(stream.pending_stores):       # never ran: aim at data
-        target = DATA + rng.randrange(256)
+        target = DATA + rng.randrange(prof.data_size)
         image[pc + 1], image[pc + 2] = target & 0xFF, target >> 8
     return image
 
@@ -407,7 +439,7 @@ def trial(image: dict[int, int], checkpoints: list[int],
 
 def _sensitive(image: dict[int, int], checkpoints: list[int],
                final: Snapshot, rng: random.Random,
-               isa: ISA = CANONICAL) -> bool:
+               isa: ISA = CANONICAL, prof: Profile = NORMAL) -> bool:
     """Flip one bit early (in A or a work byte); the state at the last
     checkpoint must change in at least two of three trials."""
     steps = max(checkpoints)
@@ -418,7 +450,7 @@ def _sensitive(image: dict[int, int], checkpoints: list[int],
             bit = 1 << rng.randrange(8)
             def flip(m, bit=bit): m.a ^= bit
         else:
-            addr, bit = WORK + rng.randrange(SCRATCH), 1 << rng.randrange(8)
+            addr, bit = WORK + rng.randrange(prof.scratch), 1 << rng.randrange(8)
             def flip(m, addr=addr, bit=bit):
                 m.mem.write(addr, m.mem.read(addr) ^ bit)
         t = trial(image, checkpoints, flip_at=at, flip=flip, isa=isa)
@@ -443,17 +475,18 @@ class Item:
     max_visits: int
     tries: int
     isa: ISA = CANONICAL
+    profile: Profile = NORMAL
 
 
 def make_item(rng: random.Random, rung: int, index: int,
-              isa: ISA = CANONICAL) -> Item:
+              isa: ISA = CANONICAL, prof: Profile = NORMAL) -> Item:
     checkpoints = [rung // 2, rung]
     # short programs (no-scratchpad rungs) cannot rewrite themselves much or
     # change many bytes in a handful of steps; the bar scales down with them
     min_self_mod = 0 if rung < 20 else max(2, rung // 50)
     min_changed = min(40, max(1 if rung < 20 else 6, rung // 8))
     for tries in range(1, MAX_TRIES + 1):
-        image = generate(rng, rung, isa)
+        image = generate(rng, rung, isa, prof)
         if image is None:
             continue
         t = trial(image, checkpoints, isa=isa)   # the real check, from the image
@@ -463,20 +496,21 @@ def make_item(rng: random.Random, rung: int, index: int,
             continue
         if len(t.snapshots[-1].memory) < min_changed:
             continue
-        if not _sensitive(image, checkpoints, t.snapshots[-1], rng, isa):
+        if not _sensitive(image, checkpoints, t.snapshots[-1], rng, isa, prof):
             continue
         return Item(id=f"chaos-{rung}-{index}", rung=rung,
                     checkpoints=checkpoints, image=image,
                     start=Machine(Memory(image)), keys=t.snapshots,
                     self_mod_executed=t.self_mod_executed,
-                    max_visits=t.max_visits, tries=tries, isa=isa)
+                    max_visits=t.max_visits, tries=tries, isa=isa,
+                    profile=prof)
     raise RuntimeError(f"no chaos program for rung {rung} in {MAX_TRIES} tries")
 
 
 def make_items(rungs: list[int], per_rung: int, seed: int,
-               isa: ISA = CANONICAL) -> list[Item]:
+               isa: ISA = CANONICAL, prof: Profile = NORMAL) -> list[Item]:
     rng = random.Random(seed)
-    return [make_item(rng, rung, i, isa) for rung in rungs
+    return [make_item(rng, rung, i, isa, prof) for rung in rungs
             for i in range(per_rung)]
 
 
