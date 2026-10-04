@@ -298,6 +298,109 @@ python -m runner.chaos --variant 1 --backend openrouter --model openai/gpt-6-ast
 Same `--seed`, same programs' shape across variants is not guaranteed; the
 comparison is canonical vs variant at the same rungs and per-rung counts.
 
+## Results log
+
+Every run below is in `results/` with its `report.json` and per-step or
+per-item log. Costs are OpenRouter's reported cost. Small samples throughout:
+read the numbers as orders of magnitude, not rates.
+
+### 2026-08: single-step, the old 73-opcode machine
+
+Not comparable with anything after the 2026-08-13 ISA expansion.
+
+| model | runs | result |
+|---|---|---|
+| `claude-opus-5` | vector, sum5, dispatch, countdown, logic, signs, hej, stack | 228/228 steps correct, every program halted with the right output |
+| `claude-sonnet-5` | vector | 10/10 |
+| `claude-sonnet-5` | sum5 | diverged at step 3 (instruction merge), 85% of transitions right |
+| `claude-sonnet-5` | dispatch | diverged at step 17 (indexed-load off by one), printed `H!!` instead of `HI!` |
+| `claude-sonnet-5` | mixed | diverged at step 22 (wrong instruction length), died on an unknown opcode |
+| `claude-fable-5` | vector | refused on the first step |
+
+### 2026-08-13: trace exam, 144-opcode machine
+
+| model | questions | correct | cost |
+|---|---|---|---|
+| `google/gemini-3.6-flash` | 1,068 (all programs but pi15) | 1,055 (98.8%) | $14.55 |
+
+### 2026-10-04: GPT Astra (`openai/gpt-6-astra`, effort high) via OpenRouter
+
+**Single step.** `vector` 10/10 at 3.3 s and $0.015 a step (84% prompt cache
+hits). `pi` free run: 142/142 steps correct before it was stopped by hand.
+
+**Whole-program mode** (one prompt, final output graded):
+
+| run | programs | steps | solved | cost | notes |
+|---|---|---|---|---|---|
+| `cksum` rungs 2,4,8 | 6 | 19-67 | 6/6 | $0.25 | |
+| `mix` rungs 4,8,16 | 9 | 32-245 | 9/9 | $0.47 | 6-17 output tokens per step |
+| `mix` rungs 32,64,100 | 9 | 228-1,505 | 9/9 | $1.43 | `chase` here still had the 3-node-cycle shortcut (fixed in b529aef) |
+| `selfmod` rungs 32,64 | 6 | 455-1,531 | 6/6 | $1.18 | 1,531-step selfmod3 in 130 s |
+
+Every loop-based program, self-modifying ones included, was solved, at a few
+output tokens per step: the model reads the loop once and computes one line
+per iteration rather than executing instructions. That is what led to chaos
+mode.
+
+**Chaos mode** (random self-modifying code, exact state at step X):
+
+| run | ISA | programs | solved | half (X/2) exact | cost | notes |
+|---|---|---|---|---|---|---|
+| seed 1, X = 50,100,250 x2 | canonical | 6 | 5/6 | 6/6 | $3.23 | 63-113 output tokens per step |
+| seed 2, X = 500 x6 | canonical | 3 of 6 finished | 2/3 | 2/3 | ~$3.70 | stopped by hand after three |
+| seed 3, X = 100,250 x4 | **variant 1** | 8 | 7/8 | 7/8 | $5.06 | scrambled encoding, see below |
+
+The failures, as far as the logs show:
+
+- chaos-250 (seed 1): right at step 125, wrong at 250. A real execution error
+  (SP 0x03 instead of 0xBC, X and flags wrong, 14 of 52 bytes wrong) plus a
+  one-step overcount.
+- chaos-500 (seed 2): CPU, flags and step count exact at both 250 and 500;
+  one memory byte of 74 wrong, already wrong at 250 and never read again.
+- chaos-250 (variant 1): 52 of 53 bytes right, CPU wrong, step count off.
+
+**Scrambled vs canonical.** In variant 1 Astra solved 4/4 at 100 steps and
+3/4 at 250, against 2/2 and 1/2 in the canonical runs, at the same time per
+program. With every opcode byte and mnemonic replaced, it executes about as
+well as on the 6502 it has memorised: it reads the table rather than
+reciting. A same-seed canonical control (`--seed 3` without `--variant`) is
+the next comparison to run.
+
+**No scratchpad.** `--effort none` is refused for Astra: OpenRouter answers
+HTTP 400 "Reasoning is mandatory for this endpoint and cannot be disabled".
+`results/trace-astra-none-short` holds 304 such failures recorded as
+unanswered; it is not a result and must not be resumed into. A true
+no-scratchpad run is therefore impossible with Astra: `--effort minimal`
+still reasons, just less, so it measures something else (low-budget
+reasoning), not single-pass execution. A real no-scratchpad test needs a
+model whose reasoning can be switched off, such as Claude without extended
+thinking (`--backend claude --effort none`) or a non-reasoning model on
+OpenRouter, with the printed reasoning tokens confirming zero.
+
+### What the results say so far
+
+- Single instructions are close to solved for strong models (Opus 100% on
+  the old machine, Gemini Flash 98.8%, Astra 100% on what it was given).
+- Programs with a loop are solved by understanding, not execution, at any
+  length tried (up to 1,531 steps).
+- Execution proper (chaos) is where a strong model starts to slip: mostly
+  exact up to 250-500 steps, the first misses at 250. One step in several
+  hundred goes wrong; the misses range from a whole derailed state to a
+  single byte.
+- Memorised encodings are not what carries it: the scrambled ISA scored the
+  same.
+
+### Known issues with these results
+
+- A transport error is scored as a wrong answer in trace mode (all 304
+  no-scratchpad "answers" above are HTTP 400s). Single-step backends have no
+  backoff; chaos and whole do.
+- Chaos and whole logs keep the counts of right and wrong bytes but not the
+  model's claimed memory, so a miss cannot be traced to the exact address.
+- Free runs, whole and chaos runs cannot resume (only trace exams can): the
+  `pi` run and the 500-step chaos run above stopped partway and have no
+  `report.json`; their numbers come from the per-step and per-item logs.
+
 ## Viewer
 
 ```bash
