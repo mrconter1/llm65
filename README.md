@@ -243,6 +243,36 @@ All templates are hand-assembled and run in lockstep against py65 by
 template, partial credit (correct output bytes before the first wrong one),
 claimed vs true step count, the git commit and a hash of the prompt.
 
+## Chaos mode
+
+Every loop-based program, self-modifying ones included, turned out to be
+solvable by reading the loop once and computing one line per iteration.
+Chaos programs have nothing to read: random instructions over every
+addressing mode, forward branches decided by the data, and stores that
+rewrite the code ahead of the pc - operands and opcodes alike, so the
+listing shows `CPX #$16` where `CPX #$0B` executes. The model gets the
+memory image, the start state and `report_after_steps: [X/2, X]`, and must
+give the complete state at both: CPU, every memory byte that differs from
+the start (rewritten code included), and the instruction executed as that
+step, which separates a miscounted step from a wrong execution.
+
+```bash
+python -m runner.chaos --backend oracle                     # self-test
+python -m runner.chaos --backend openrouter --model openai/gpt-6-astra --effort high --rungs 50,100,250
+python -m runner.chaos ... --rungs 500,1000,2000 --per-rung 2
+```
+
+Code is generated just ahead of a running reference machine, so execution
+always meets valid code, and each self-modifying store picks its target the
+first time it runs, when the value it writes is known (an opcode is only
+rewritten into another valid one of the same length). The finished image is
+then re-run from scratch through every filter: no unknown opcode or halt
+before X, no address executed more than three times, enough executed
+instructions rewritten, enough bytes changed, and a one-bit flip early on
+must change the state at X. Programs of 50 to 3,000 steps generate in under
+a second; `tests/test_chaos.py` runs them against py65 in lockstep with code
+and data compared every step.
+
 ## Viewer
 
 ```bash
