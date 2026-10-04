@@ -196,18 +196,30 @@ mix:    LDA $10
     return _image({CODE: code, 0x0620: mix}, {DATA: data}), source
 
 
-CHASE_NODES = 32
+CHASE_NODES = 32           # minimum table size; grows to n for longer runs
+MAX_TRIES = 1000           # regeneration bound in make_item
 NEXT, VALUE = 0x0300, 0x0400
 
 
 def chase(rng: random.Random, n: int) -> tuple[dict[int, int], str]:
-    """Pointer chasing through a random 32-node table: print each node's
-    value plus its link (carry chained), then jump to the node the link
-    names. Every step reads memory at an address only known from the
-    previous one, so the whole table has to be consulted correctly."""
-    start = rng.randrange(CHASE_NODES)
-    links = [rng.randrange(CHASE_NODES) for _ in range(CHASE_NODES)]
-    values = [rng.randrange(256) for _ in range(CHASE_NODES)]
+    """Pointer chasing through a random table of max(32, n) nodes: print
+    each node's value plus its link (carry chained), then jump to the node
+    the link names. Every step reads memory at an address only known from
+    the previous one, so the whole table has to be consulted correctly.
+
+    The links form ONE cycle through every node, in random order, so a run
+    of n <= nodes iterations never revisits a node. Independent random
+    links fall into a cycle of about three nodes within a few steps, which
+    turned a long run into a short repeating pattern (a model solved a
+    704-step chase in 23 s that way)."""
+    nodes = max(CHASE_NODES, n)
+    order = list(range(nodes))
+    rng.shuffle(order)
+    links = [0] * nodes
+    for here, there in zip(order, order[1:] + order[:1]):
+        links[here] = there
+    start = order[0]
+    values = [rng.randrange(256) for _ in range(nodes)]
     code = [0xA2, start,             # 0600 LDX #start
             0xA0, n,                 # 0602 LDY #n
             0x18,                    # 0604 CLC
@@ -231,7 +243,7 @@ loop:   LDA $0400,X     ; this node's value
         DEY
         BNE loop
         BRK
-        ; $0300: next node for each of {CHASE_NODES} nodes; $0400: values"""
+        ; $0300: next node for each of {nodes} nodes; $0400: values"""
     return _image({CODE: code}, {NEXT: links, VALUE: values}), source
 
 
@@ -451,7 +463,7 @@ def make_item(rng: random.Random, template: str, rung: int, index: int) -> Item:
     Degenerate outputs (a few values repeated, as when an AND-heavy opcode
     table pins the value) would be guessable and are regenerated.
     """
-    while True:
+    for _ in range(MAX_TRIES):
         image, source = TEMPLATES[template](rng, rung)
         start = Machine(Memory(image))
         m = start.copy()
@@ -460,6 +472,9 @@ def make_item(rng: random.Random, template: str, rung: int, index: int) -> Item:
         output = list(m.mem.output)
         if len(set(output)) >= min(len(output), max(2, len(output) // 4)):
             break
+    else:
+        raise RuntimeError(f"{template} n={rung}: no non-degenerate program "
+                           f"in {MAX_TRIES} tries")
     return Item(id=f"{template}-{rung}-{index}", template=template, rung=rung,
                 source=source, start=start, key_output=output,
                 key_cpu=m.state(), key_steps=steps)

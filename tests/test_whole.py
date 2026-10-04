@@ -88,6 +88,20 @@ def test_selfmod_really_rewrites() -> None:
                 assert data_as_code == 0
 
 
+def test_long_rungs_generate_and_chase_never_repeats() -> None:
+    """Every template must generate at the top rung (a stricter degenerate
+    check once made chase loop forever), and a chase run must visit a new
+    node every iteration (random links used to fall into ~3-node cycles)."""
+    for program in ["mix", "selfmod", *TEMPLATES]:
+        make_items([64, 100], per_rung=3, seed=2, program=program)
+    for item in make_items([16, 50, 100], per_rung=4, seed=8, program="chase"):
+        node, seen = item.start.mem.read(0x0601), set()
+        for _ in range(item.rung):
+            assert node not in seen, f"{item.id} revisits node {node}"
+            seen.add(node)
+            node = item.start.mem.read(0x0300 + node)
+
+
 def test_oracle_solves_all() -> None:
     for program in TEMPLATES:
         for item in make_items(RUNGS, per_rung=3, seed=7, program=program):
@@ -139,6 +153,7 @@ if __name__ == "__main__":
     test_corruption_is_caught()
     test_prompt_does_not_leak_answer()
     test_selfmod_really_rewrites()
+    test_long_rungs_generate_and_chase_never_repeats()
     try:
         import py65  # noqa: F401
     except ImportError:
