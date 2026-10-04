@@ -27,7 +27,7 @@ As of 2026-10-04; small samples, details in the [Results log](#results-log).
 |---|---|---|
 | Single step | execute one instruction, harness holds the state | ~100%: Opus 5 228/228 (old machine), Gemini 3.6 Flash 98.8%, GPT Astra 152/152 |
 | Whole program, loops | run a loop program to the end in one answer | GPT Astra 30/30, up to 1,531 steps, self-modifying loops included |
-| Chaos | execute random self-modifying code, give the exact state at step X | GPT Astra 5/6 at 50-250 steps, 2/3 at 500 |
+| Chaos | execute random self-modifying code, give the exact state at step X | GPT Astra 5/6 at 50-250 steps, 2/3 at 500; Gemini 3.6 Flash 0/4 on the same 50- and 100-step programs Astra solved |
 | Chaos, scrambled ISA | the same with every opcode and mnemonic replaced | GPT Astra 7/8 up to 250 steps |
 | No scratchpad | answer without hidden reasoning | not testable on GPT Astra (reasoning is mandatory) |
 
@@ -376,6 +376,22 @@ The failures, as far as the logs show:
 - chaos-500 (seed 2): CPU, flags and step count exact at both 250 and 500;
   one memory byte of 74 wrong, already wrong at 250 and never read again.
 - chaos-250 (variant 1): 52 of 53 bytes right, CPU wrong, step count off.
+
+**Head to head on identical programs.** Chaos `--seed 1` regenerates the same
+programs, so other models can be given exactly the ones Astra had (answer
+keys checked identical):
+
+| program | GPT Astra (high) | Gemini 3.6 Flash (high) |
+|---|---|---|
+| chaos-50-0 | solved, 3,929 output tokens, $0.22 | 2/9 bytes, CPU wrong, already wrong at step 25; 27,137 tokens, $0.11 |
+| chaos-50-1 | solved, 5,634 tokens, $0.34 | 12/16 bytes, CPU wrong, right at 25; 24,533 tokens, $0.10 |
+| chaos-100-0 | solved, 7,943 tokens, $0.43 | 15/20 bytes, CPU wrong, wrong at 50; 34,045 tokens, $0.13 |
+| chaos-100-1 | solved, 8,677 tokens, $0.46 | 19/19 bytes and step count right, only the V flag wrong; 31,603 tokens, $0.12 |
+
+Astra 4/4, Gemini 0/4, with Gemini spending 4-7 times the tokens. Gemini is
+cheaper per program but never right, so per correct answer Astra is far
+cheaper. On single steps the two were close (Gemini 98.8%, Astra 100% on
+fewer steps); sustained execution is what separates them.
 
 **Scrambled vs canonical.** In variant 1 Astra solved 4/4 at 100 steps and
 3/4 at 250, against 2/2 and 1/2 in the canonical runs, at the same time per
