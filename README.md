@@ -195,6 +195,29 @@ bytes are hand-assembled for now; once `asm/` exists it will assemble the
 listing and the two must agree, making every program here a test case for the
 assembler.
 
+## Whole-program mode
+
+The single-step modes hold the state on disk. Whole-program mode removes
+that crutch: one prompt with the spec, the memory image and the start
+state, and the model must run the program to `BRK` in its own head and
+report only the output bytes, the final CPU state and its step count.
+
+```bash
+python -m runner.whole --backend oracle                  # self-test, must solve all
+python -m runner.whole --backend openrouter --model openai/gpt-6-astra --effort high
+python -m runner.whole --rungs 2,4,8,16,32 --per-rung 3 --seed 7
+```
+
+The programs are a rolling checksum (`EOR`, `ROL`, `ADC` over a data
+table, printing after every byte) on fresh random data, so the answer
+cannot be recognised and shortcut the way `pi`'s 355/113 can, and one
+output byte per data byte makes it impossible to guess. The emulator runs
+each program first for the answer key; the ladder of rungs (n data bytes,
+8n + 3 steps) shows how long a program the model can execute in context.
+`report.json` has the share solved per rung, a partial-credit "bytes right
+before the first wrong one", the claimed vs true step count, the git
+commit and a hash of the prompt.
+
 ## Viewer
 
 ```bash
