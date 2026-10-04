@@ -9,12 +9,18 @@ which single-stepping deliberately removes.
 
 Two things keep the final answer honest without grading a trace:
 
-  * The programs cannot be shortcut. Each one is a rolling checksum over
-    fresh random data, generated from a seed, so the output cannot be known
-    without executing every iteration (unlike pi, whose 355/113 a model can
-    recognise and answer without running anything).
-  * The answer cannot be guessed. The output is one byte per data byte, so
-    even the smallest rung is several random bytes to get exactly right.
+  * The programs cannot be recognised. Each is generated from a seed with
+    fresh random data, so the output cannot be known without executing
+    (unlike pi, whose 355/113 a model can spot and answer from memory).
+  * The answer cannot be guessed: one output byte per iteration.
+
+Templates, from easy to hard to shortcut (see TEMPLATES):
+
+  cksum  rolling checksum - collapses to a one-line formula, the baseline
+  carry  carry chained across iterations + a data-dependent branch
+  stack  JSR per byte, results piled on the stack, printed back reversed
+  chase  pointer chasing through a random 32-node table in memory
+  mix    carry, stack and chase in rotation (the default)
 
 The emulator runs every program first, so the answer key and the exact step
 count are fixed before the model sees anything. Programs are grouped into
@@ -24,7 +30,7 @@ scored, but a count far below the real one flags a model that guessed.
 
     python -m runner.whole --backend oracle                      # self-test
     python -m runner.whole --backend openrouter --model openai/gpt-6-astra --effort high
-    python -m runner.whole --rungs 2,4,8 --per-rung 3 --seed 7 ...
+    python -m runner.whole --program stack --rungs 4,8,16 --per-rung 3 --seed 7 ...
 """
 
 from __future__ import annotations
@@ -45,27 +51,42 @@ from emulator import Machine, Memory
 
 from .schema import Cpu
 
-# -- the program ------------------------------------------------------------
+# -- the programs -----------------------------------------------------------
+#
+# Each template turns (rng, n) into a memory image and its listing. n is the
+# iteration count - the length knob; the emulator, not a formula, decides the
+# exact step count. Every template is hand-assembled below, byte by byte, and
+# tests/test_whole.py runs each in lockstep against py65.
 
 CODE = 0x0600
 DATA = 0x0200
 
-#: A rolling checksum, printing the running value after every data byte:
-#:
-#:   0600  A2 00      LDX #$00
-#:   0602  A9 ss      LDA #seed
-#:   0604  5D 00 02   EOR $0200,X     loop: mix in the next byte
-#:   0607  2A         ROL A                 rotate through carry
-#:   0608  18         CLC
-#:   0609  7D 00 02   ADC $0200,X           add the same byte again
-#:   060C  8D 01 F0   STA $F001             print the running checksum
-#:   060F  E8         INX
-#:   0610  E0 nn      CPX #n
-#:   0612  D0 F0      BNE loop             (-16: back to 0x0604)
-#:   0614  00         BRK
-#:
-#: 8 instructions per data byte, so steps = 8n + 3 (BRK included).
-SOURCE = """\
+
+def _image(code: dict[int, list[int]], data: dict[int, list[int]]) -> dict[int, int]:
+    image = {}
+    for base, block in {**code, **data}.items():
+        image.update({base + i: b for i, b in enumerate(block)})
+    return image
+
+
+def cksum(rng: random.Random, n: int) -> tuple[dict[int, int], str]:
+    """Rolling checksum over random bytes. The easy one: the loop collapses
+    to A = ((A XOR d) * 2 + d) mod 256, so a model can compute it without
+    executing - kept as the baseline rung."""
+    seed = rng.randrange(256)
+    data = [rng.randrange(256) for _ in range(n)]
+    code = [0xA2, 0x00,              # 0600 LDX #$00
+            0xA9, seed,              # 0602 LDA #seed
+            0x5D, 0x00, 0x02,        # 0604 loop: EOR $0200,X
+            0x2A,                    # 0607 ROL A
+            0x18,                    # 0608 CLC
+            0x7D, 0x00, 0x02,        # 0609 ADC $0200,X
+            0x8D, 0x01, 0xF0,        # 060C STA $F001
+            0xE8,                    # 060F INX
+            0xE0, n,                 # 0610 CPX #n
+            0xD0, 0xF0,              # 0612 BNE loop (-16)
+            0x00]                    # 0614 BRK
+    source = f"""\
         LDX #$00
         LDA #${seed:02X}
 loop:   EOR $0200,X
@@ -77,15 +98,143 @@ loop:   EOR $0200,X
         CPX #${n:02X}
         BNE loop
         BRK"""
+    return _image({CODE: code}, {DATA: data}), source
 
 
-def checksum_image(seed: int, data: list[int]) -> dict[int, int]:
-    code = [0xA2, 0x00, 0xA9, seed,
-            0x5D, 0x00, 0x02, 0x2A, 0x18, 0x7D, 0x00, 0x02,
-            0x8D, 0x01, 0xF0, 0xE8, 0xE0, len(data), 0xD0, 0xF0, 0x00]
-    image = {CODE + i: b for i, b in enumerate(code)}
-    image.update({DATA + i: b for i, b in enumerate(data)})
-    return image
+def carry(rng: random.Random, n: int) -> tuple[dict[int, int], str]:
+    """Carry chain plus a data-dependent path. No CLC inside the loop, so
+    the carry left by LSR or ROL flows into the next ADC, and BMI on the
+    sum picks the path, so there is no single closed-form step. Y counts
+    down with DEY, which leaves C alone (a CPX would clobber it)."""
+    seed, mask = rng.randrange(256), rng.randrange(256)
+    data = [rng.randrange(256) for _ in range(n)]
+    code = [0xA2, 0x00,              # 0600 LDX #$00
+            0xA0, n,                 # 0602 LDY #n
+            0xA9, seed,              # 0604 LDA #seed
+            0x18,                    # 0606 CLC
+            0x7D, 0x00, 0x02,        # 0607 loop: ADC $0200,X
+            0x30, 0x04,              # 060A BMI neg (+4 -> 0610)
+            0x4A,                    # 060C LSR A        bit 0 -> C
+            0x4C, 0x13, 0x06,        # 060D JMP join
+            0x2A,                    # 0610 neg: ROL A    C in, bit 7 -> C
+            0x49, mask,              # 0611 EOR #mask
+            0x8D, 0x01, 0xF0,        # 0613 join: STA $F001
+            0xE8,                    # 0616 INX
+            0x88,                    # 0617 DEY
+            0xD0, 0xED,              # 0618 BNE loop (-19)
+            0x00]                    # 061A BRK
+    source = f"""\
+        LDX #$00
+        LDY #${n:02X}
+        LDA #${seed:02X}
+        CLC
+loop:   ADC $0200,X     ; carry comes in from the previous iteration
+        BMI neg
+        LSR A           ; positive: bit 0 -> C
+        JMP join
+neg:    ROL A           ; negative: C -> bit 0, bit 7 -> C
+        EOR #${mask:02X}
+join:   STA $F001
+        INX
+        DEY
+        BNE loop
+        BRK"""
+    return _image({CODE: code}, {DATA: data}), source
+
+
+def stack(rng: random.Random, n: int) -> tuple[dict[int, int], str]:
+    """A subroutine per byte, every result kept on the stack, then printed
+    back in reverse. The model has to hold n stacked bytes (interleaved with
+    JSR return addresses that later pushes overwrite) and a zero-page
+    accumulator; ASL hands its bit 7 to the following ADC."""
+    seed = rng.randrange(256)
+    data = [rng.randrange(256) for _ in range(n)]
+    code = [0xA2, 0x00,              # 0600 LDX #$00
+            0xA9, seed,              # 0602 LDA #seed
+            0x85, 0x10,              # 0604 STA $10
+            0x20, 0x20, 0x06,        # 0606 loop: JSR mix
+            0x48,                    # 0609 PHA
+            0xE8,                    # 060A INX
+            0xE0, n,                 # 060B CPX #n
+            0xD0, 0xF7,              # 060D BNE loop (-9)
+            0xA0, n,                 # 060F LDY #n
+            0x68,                    # 0611 out: PLA
+            0x8D, 0x01, 0xF0,        # 0612 STA $F001
+            0x88,                    # 0615 DEY
+            0xD0, 0xF9,              # 0616 BNE out (-7)
+            0x00]                    # 0618 BRK
+    mix = [0xA5, 0x10,               # 0620 mix: LDA $10
+           0x5D, 0x00, 0x02,         # 0622 EOR $0200,X
+           0x0A,                     # 0625 ASL A        bit 7 -> C
+           0x65, 0x10,               # 0626 ADC $10      + old value + C
+           0x85, 0x10,               # 0628 STA $10
+           0x60]                     # 062A RTS
+    source = f"""\
+        LDX #$00
+        LDA #${seed:02X}
+        STA $10
+loop:   JSR mix
+        PHA             ; keep every result on the stack
+        INX
+        CPX #${n:02X}
+        BNE loop
+        LDY #${n:02X}
+out:    PLA             ; and print them back, last first
+        STA $F001
+        DEY
+        BNE out
+        BRK
+        .org $0620
+mix:    LDA $10
+        EOR $0200,X
+        ASL A
+        ADC $10
+        STA $10
+        RTS"""
+    return _image({CODE: code, 0x0620: mix}, {DATA: data}), source
+
+
+CHASE_NODES = 32
+NEXT, VALUE = 0x0300, 0x0400
+
+
+def chase(rng: random.Random, n: int) -> tuple[dict[int, int], str]:
+    """Pointer chasing through a random 32-node table: print each node's
+    value plus its link (carry chained), then jump to the node the link
+    names. Every step reads memory at an address only known from the
+    previous one, so the whole table has to be consulted correctly."""
+    start = rng.randrange(CHASE_NODES)
+    links = [rng.randrange(CHASE_NODES) for _ in range(CHASE_NODES)]
+    values = [rng.randrange(256) for _ in range(CHASE_NODES)]
+    code = [0xA2, start,             # 0600 LDX #start
+            0xA0, n,                 # 0602 LDY #n
+            0x18,                    # 0604 CLC
+            0xBD, 0x00, 0x04,        # 0605 loop: LDA $0400,X   value
+            0x7D, 0x00, 0x03,        # 0608 ADC $0300,X         + link + C
+            0x8D, 0x01, 0xF0,        # 060B STA $F001
+            0xBD, 0x00, 0x03,        # 060E LDA $0300,X         the link
+            0xAA,                    # 0611 TAX                 follow it
+            0x88,                    # 0612 DEY
+            0xD0, 0xF0,              # 0613 BNE loop (-16)
+            0x00]                    # 0615 BRK
+    source = f"""\
+        LDX #${start:02X}       ; start node
+        LDY #${n:02X}
+        CLC
+loop:   LDA $0400,X     ; this node's value
+        ADC $0300,X     ; plus its link, carry from the last ADC
+        STA $F001
+        LDA $0300,X     ; follow the link
+        TAX
+        DEY
+        BNE loop
+        BRK
+        ; $0300: next node for each of {CHASE_NODES} nodes; $0400: values"""
+    return _image({CODE: code}, {NEXT: links, VALUE: values}), source
+
+
+TEMPLATES = {"cksum": cksum, "carry": carry, "stack": stack, "chase": chase}
+MIX = ["carry", "stack", "chase"]
 
 
 @dataclass
@@ -93,39 +242,44 @@ class Item:
     """One generated program plus its answer key."""
 
     id: str
-    rung: int                    # data bytes; the length knob
-    seed: int
-    data: list[int]
+    template: str
+    rung: int                    # iterations; the length knob
+    source: str
     start: Machine
     key_output: list[int] = field(default_factory=list)
     key_cpu: dict = field(default_factory=dict)
     key_steps: int = 0
 
 
-def make_item(rng: random.Random, rung: int, index: int) -> Item:
+def make_item(rng: random.Random, template: str, rung: int, index: int) -> Item:
     """Generate one program and run it in the emulator for the answer key.
 
-    The checksum is checked for degenerate outputs (a run of identical
-    bytes would be guessable); those are regenerated.
+    Degenerate outputs (one value repeated) would be guessable and are
+    regenerated.
     """
     while True:
-        seed = rng.randrange(256)
-        data = [rng.randrange(256) for _ in range(rung)]
-        start = Machine(Memory(checksum_image(seed, data)))
+        image, source = TEMPLATES[template](rng, rung)
+        start = Machine(Memory(image))
         m = start.copy()
         steps = m.run(max_steps=100_000)
-        assert m.halted and steps == 8 * rung + 3, (steps, rung)
+        assert m.halted, f"{template} n={rung} did not halt"
         output = list(m.mem.output)
         if len(set(output)) >= min(len(output), 2):
             break
-    return Item(id=f"cksum-{rung}-{index}", rung=rung, seed=seed, data=data,
-                start=start, key_output=output, key_cpu=m.state(),
-                key_steps=steps)
+    return Item(id=f"{template}-{rung}-{index}", template=template, rung=rung,
+                source=source, start=start, key_output=output,
+                key_cpu=m.state(), key_steps=steps)
 
 
-def make_items(rungs: list[int], per_rung: int, seed: int) -> list[Item]:
+def make_items(rungs: list[int], per_rung: int, seed: int,
+               program: str = "mix") -> list[Item]:
     rng = random.Random(seed)
-    return [make_item(rng, rung, i) for rung in rungs for i in range(per_rung)]
+    items = []
+    for rung in rungs:
+        for i in range(per_rung):
+            template = MIX[i % len(MIX)] if program == "mix" else program
+            items.append(make_item(rng, template, rung, i))
+    return items
 
 
 # -- the ask ----------------------------------------------------------------
@@ -258,8 +412,8 @@ def _provenance() -> dict:
 
 
 def ask(backend, item: Item, retries: int = 3) -> dict:
-    record = {"id": item.id, "rung": item.rung, "seed": item.seed,
-              "data": " ".join(f"{b:02X}" for b in item.data),
+    record = {"id": item.id, "template": item.template, "rung": item.rung,
+              "steps_true": item.key_steps, "source": item.source,
               "key_output": " ".join(f"{b:02X}" for b in item.key_output)}
     t0 = time.perf_counter()
     result, usage_total, cost = None, {}, 0.0
@@ -297,7 +451,7 @@ def summarise(records: list[dict], rungs: list[int]) -> dict:
             continue
         per_rung[str(rung)] = {
             "items": len(rs),
-            "steps": 8 * rung + 3,
+            "steps": round(sum(r["steps_true"] for r in rs) / len(rs)),
             "solved": sum(r["solved"] for r in rs),
             "unanswered": sum(not r["answered"] for r in rs),
             "mean_output_prefix": round(
@@ -307,18 +461,16 @@ def summarise(records: list[dict], rungs: list[int]) -> dict:
 
 
 def run(backend, rungs: list[int], per_rung: int, seed: int, out_dir: Path,
-        concurrency: int = 2) -> dict:
-    items = make_items(rungs, per_rung, seed)
+        concurrency: int = 2, program: str = "mix") -> dict:
+    items = make_items(rungs, per_rung, seed, program)
     out_dir.mkdir(parents=True, exist_ok=True)
-    meta = {"mode": "whole", "backend": backend.name, "rungs": rungs,
-            "per_rung": per_rung, "seed": seed, **_provenance(),
-            "source": SOURCE,
-            "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    meta = {"mode": "whole", "backend": backend.name, "program": program,
+            "rungs": rungs, "per_rung": per_rung, "seed": seed,
+            **_provenance(), "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2),
                                        encoding="utf-8")
-    print(f"whole-program exam: {len(items)} programs, rungs {rungs} "
-          f"({', '.join(str(8 * r + 3) for r in rungs)} steps), "
-          f"{backend.name}", flush=True)
+    print(f"whole-program exam: {len(items)} programs ({program}), "
+          f"rungs {rungs} iterations, {backend.name}", flush=True)
 
     records = []
     with ThreadPoolExecutor(max_workers=concurrency) as pool, \
@@ -335,11 +487,17 @@ def run(backend, rungs: list[int], per_rung: int, seed: int, out_dir: Path,
                             f"{record['output_len']} bytes right"
                             f"{', cpu wrong' if not record.get('cpu_ok') else ''})")
             took = f"{record['ms'] / 1000:.0f}s"
-            print(f"  {item.id:14} {8 * item.rung + 3:4} steps  {verdict:32} "
+            print(f"  {item.id:14} {item.key_steps:4} steps  {verdict:32} "
                   f"{took:>5}  claimed {record.get('steps_claimed', '-')} steps",
                   flush=True)
 
+    per_template = {}
+    for name in sorted({r["template"] for r in records}):
+        rs = [r for r in records if r["template"] == name]
+        per_template[name] = {"items": len(rs),
+                              "solved": sum(r["solved"] for r in rs)}
     report = {**meta, "per_rung": summarise(records, rungs),
+              "per_template": per_template,
               "solved": sum(r["solved"] for r in records),
               "items": len(records),
               "cost": round(sum(r.get("cost", 0) for r in records), 4) or None}
@@ -349,10 +507,14 @@ def run(backend, rungs: list[int], per_rung: int, seed: int, out_dir: Path,
 
 
 def table(report: dict) -> str:
-    lines = [f"{'rung':>5} {'steps':>6} {'solved':>8} {'avg bytes right':>16}"]
+    lines = [f"{'iters':>5} {'steps':>6} {'solved':>8} {'avg bytes right':>16}"]
     for rung, s in report["per_rung"].items():
         lines.append(f"{rung:>5} {s['steps']:6} {s['solved']:>3}/{s['items']:<4} "
                      f"{s['mean_output_prefix'] * 100:15.0f}%")
+    if len(report.get("per_template", {})) > 1:
+        lines.append("by template: " + ", ".join(
+            f"{name} {t['solved']}/{t['items']}"
+            for name, t in report["per_template"].items()))
     lines.append(f"total solved {report['solved']}/{report['items']}"
                  + (f"   cost ${report['cost']:.2f}" if report.get("cost") else ""))
     return "\n".join(lines)
@@ -371,8 +533,11 @@ def main() -> int:
     parser.add_argument("--model", default="claude-opus-5")
     parser.add_argument("--effort", default=None,
                         choices=["low", "medium", "high", "xhigh", "max"])
+    parser.add_argument("--program", default="mix",
+                        choices=["mix", *TEMPLATES],
+                        help="template; mix rotates carry, stack and chase")
     parser.add_argument("--rungs", default="2,4,8,16",
-                        help="data bytes per program; steps = 8n + 3")
+                        help="iterations per program (the length knob)")
     parser.add_argument("--per-rung", type=int, default=3)
     parser.add_argument("--seed", type=int, default=1,
                         help="same seed = same programs; change it for fresh ones")
@@ -382,8 +547,9 @@ def main() -> int:
     args = parser.parse_args()
 
     rungs = [int(r) for r in args.rungs.split(",")]
-    if any(not 1 <= r <= 255 for r in rungs):
-        parser.error("rungs must be 1..255 data bytes")
+    if any(not 1 <= r <= 100 for r in rungs):
+        parser.error("rungs must be 1..100 iterations (the stack template "
+                     "keeps one byte per iteration on a 256-byte stack)")
 
     common = dict(task=TASK, schema=WholeAnswer, max_tokens=args.max_tokens,
                   timeout=1800.0)
@@ -404,7 +570,7 @@ def main() -> int:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out_dir = args.out or Path("results") / f"{stamp}-whole-{backend.name}"
     report = run(backend, rungs, args.per_rung, args.seed, out_dir,
-                 concurrency=args.concurrency)
+                 concurrency=args.concurrency, program=args.program)
     print(f"logs: {out_dir}\n\n{table(report)}")
     return 0
 

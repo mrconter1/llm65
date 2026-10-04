@@ -205,18 +205,28 @@ report only the output bytes, the final CPU state and its step count.
 ```bash
 python -m runner.whole --backend oracle                  # self-test, must solve all
 python -m runner.whole --backend openrouter --model openai/gpt-6-astra --effort high
-python -m runner.whole --rungs 2,4,8,16,32 --per-rung 3 --seed 7
+python -m runner.whole --program stack --rungs 4,8,16 --per-rung 3 --seed 7
 ```
 
-The programs are a rolling checksum (`EOR`, `ROL`, `ADC` over a data
-table, printing after every byte) on fresh random data, so the answer
-cannot be recognised and shortcut the way `pi`'s 355/113 can, and one
-output byte per data byte makes it impossible to guess. The emulator runs
-each program first for the answer key; the ladder of rungs (n data bytes,
-8n + 3 steps) shows how long a program the model can execute in context.
-`report.json` has the share solved per rung, a partial-credit "bytes right
-before the first wrong one", the claimed vs true step count, the git
-commit and a hash of the prompt.
+Every program is generated from a seed with fresh random data, so the
+answer cannot be recognised and shortcut the way `pi`'s 355/113 can, and
+one output byte per iteration makes it impossible to guess. The emulator
+runs each program first for the answer key. `--program` picks a template,
+`--rungs` the iteration counts (the length ladder), `--per-rung` how many
+programs per length:
+
+| template | stresses | steps at 8 / 32 iterations |
+|---|---|---|
+| `cksum` | rolling checksum; collapses to a one-line formula, so the baseline | 67 / 259 |
+| `carry` | carry chained across iterations, data-dependent `BMI` path | 69 / 261 |
+| `stack` | `JSR` per byte, results piled on the stack, printed back reversed | 125 / 485 |
+| `chase` | pointer chasing through a random 32-node table | 60 / 228 |
+| `mix` | `carry`, `stack` and `chase` in rotation (the default) | |
+
+All templates are hand-assembled and run in lockstep against py65 by
+`tests/test_whole.py`. `report.json` has the share solved per rung and per
+template, partial credit (correct output bytes before the first wrong one),
+claimed vs true step count, the git commit and a hash of the prompt.
 
 ## Viewer
 
