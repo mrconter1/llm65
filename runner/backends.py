@@ -129,7 +129,9 @@ class ClaudeBackend:
         payload = json.dumps({**state_payload(machine), **(extra or {})},
                              indent=1)
         kwargs = {}
-        if self.effort is not None:
+        if self.effort in ("none", "minimal"):
+            pass                     # no thinking: answer straight from the state
+        elif self.effort is not None:
             kwargs["output_config"] = {"effort": self.effort}
 
         try:
@@ -254,7 +256,13 @@ class OpenRouterBackend:
             # the unified reasoning knob only knows three levels
             level = {"xhigh": "high", "max": "high"}.get(self.effort,
                                                          self.effort)
-            body["reasoning"] = {"effort": level}
+            if level == "none":
+                # no scratchpad: the answer must come without hidden
+                # reasoning. Some reasoning models cannot fully switch it
+                # off; usage["reasoning"] shows what actually happened
+                body["reasoning"] = {"enabled": False}
+            else:
+                body["reasoning"] = {"effort": level}
 
         try:
             response = self._client.post(OPENROUTER_URL, json=body)
@@ -280,6 +288,9 @@ class OpenRouterBackend:
         }
         if raw_usage.get("cost") is not None:
             usage["cost"] = raw_usage["cost"]
+        completion = raw_usage.get("completion_tokens_details") or {}
+        if completion.get("reasoning_tokens") is not None:
+            usage["reasoning"] = completion["reasoning_tokens"]
 
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message") or {}

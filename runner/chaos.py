@@ -448,8 +448,10 @@ class Item:
 def make_item(rng: random.Random, rung: int, index: int,
               isa: ISA = CANONICAL) -> Item:
     checkpoints = [rung // 2, rung]
-    min_self_mod = max(2, rung // 50)
-    min_changed = min(40, max(6, rung // 8))
+    # short programs (no-scratchpad rungs) cannot rewrite themselves much or
+    # change many bytes in a handful of steps; the bar scales down with them
+    min_self_mod = 0 if rung < 20 else max(2, rung // 50)
+    min_changed = min(40, max(1 if rung < 20 else 6, rung // 8))
     for tries in range(1, MAX_TRIES + 1):
         image = generate(rng, rung, isa)
         if image is None:
@@ -713,6 +715,9 @@ def run(backend, rungs: list[int], per_rung: int, seed: int, out_dir: Path,
                            f"{', cpu wrong' if not r['cpu_ok'] else ''}"
                            f"{', step count off' if not r['last_pc_ok'] else ''}")
             half = "half ok" if r.get("half_exact") else "half wrong"
+            thought = (r.get("usage") or {}).get("reasoning")
+            if thought is not None:
+                half += f"  think {thought}tok"
             print(f"  {item.id:16} {len(item.keys[-1].memory):3} bytes changed  "
                   f"{verdict:42} {half:10} {r['ms'] / 1000:5.0f}s", flush=True)
 
@@ -756,7 +761,8 @@ def main() -> int:
                         choices=["oracle", "flaky", "claude", "openrouter"])
     parser.add_argument("--model", default="claude-opus-5")
     parser.add_argument("--effort", default=None,
-                        choices=["low", "medium", "high", "xhigh", "max"])
+                        choices=["none", "minimal", "low", "medium", "high", "xhigh",
+                                 "max"])
     parser.add_argument("--rungs", default="50,100,250",
                         help="X: the state is asked for after X steps (and X/2)")
     parser.add_argument("--per-rung", type=int, default=2)
@@ -771,8 +777,8 @@ def main() -> int:
 
     isa = CANONICAL if args.variant is None else make_variant(args.variant)
     rungs = [int(r) for r in args.rungs.split(",")]
-    if any(not 10 <= r <= 3000 for r in rungs):
-        parser.error("rungs must be 10..3000 steps")
+    if any(not 2 <= r <= 3000 for r in rungs):
+        parser.error("rungs must be 2..3000 steps")
     common = dict(task=TASK, schema=ChaosAnswer, max_tokens=args.max_tokens,
                   timeout=3600.0)
     if args.backend == "oracle":

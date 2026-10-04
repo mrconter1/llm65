@@ -92,7 +92,8 @@ def main() -> int:
                         help="local backend: trained executor checkpoint")
     parser.add_argument("--model", default="claude-opus-5")
     parser.add_argument("--effort",
-                        choices=["low", "medium", "high", "xhigh", "max"],
+                        choices=["none", "minimal", "low", "medium", "high", "xhigh",
+                                 "max"],
                         default=None, help="omit for the API default")
     parser.add_argument("--error-rate", type=float, default=0.1,
                         help="flaky backend only")

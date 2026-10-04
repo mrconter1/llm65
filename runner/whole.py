@@ -697,6 +697,9 @@ def run(backend, rungs: list[int], per_rung: int, seed: int, out_dir: Path,
                             f"{record['output_len']} bytes right"
                             f"{', cpu wrong' if not record.get('cpu_ok') else ''})")
             took = f"{record['ms'] / 1000:.0f}s"
+            thought = (record.get("usage") or {}).get("reasoning")
+            if thought is not None:
+                took += f" think {thought}tok"
             print(f"  {item.id:14} {item.key_steps:4} steps  {verdict:32} "
                   f"{took:>5}  claimed {record.get('steps_claimed', '-')} steps",
                   flush=True)
@@ -742,7 +745,8 @@ def main() -> int:
                         choices=["oracle", "flaky", "claude", "openrouter"])
     parser.add_argument("--model", default="claude-opus-5")
     parser.add_argument("--effort", default=None,
-                        choices=["low", "medium", "high", "xhigh", "max"])
+                        choices=["none", "minimal", "low", "medium", "high", "xhigh",
+                                 "max"])
     parser.add_argument("--program", default="mix",
                         choices=[*GROUPS, *TEMPLATES],
                         help="template; mix rotates carry, stack and chase; "
