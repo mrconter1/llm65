@@ -74,11 +74,22 @@ class Profile:
                  pointer pairs follow right after
     data_pages   256-byte pages of random data from DATA on: more memory to
                  keep straight, most of it decoy
+
+    selfmod_rate  extra share of instruction slots that become stores aimed
+                  at the code ahead (on top of the stores drawn at random)
+    opcode_hit    share of aimed stores that try to rewrite an opcode into
+                  another valid instruction of the same length, rather than
+                  an operand
+    min_rewritten filter: at least this share of the X executed instructions
+                  must have had their opcode or operand rewritten first
     """
 
     name: str = "normal"
     scratch: int = 0x10
     data_pages: int = 1
+    selfmod_rate: float = 0.0
+    opcode_hit: float = 0.40
+    min_rewritten: float = 0.0
 
     @property
     def pointers(self) -> int:
@@ -110,7 +121,6 @@ SELF_MOD = "self-mod"     # _operand's marker for a store aimed at code
 BACKWARD = 0.0            # share of branches that jump back. 0: a taken backward
                           # branch nearly always loops forever in random code, so
                           # long programs were impossible; execution is forward-only
-OPCODE_HIT = 0.40         # share of self-mod stores that try to rewrite an opcode
 
 
 # -- generation ---------------------------------------------------------------
@@ -148,6 +158,8 @@ class Encoding:
         self.jmp_abs = next(b for b, (m, mode) in table.items()
                             if m == "JMP" and mode is ABS)
         self.safe_results = {b for b in self.pool if table[b][1] in CONTAINED}
+        self.code_stores = sorted(b for b, (m, mode) in table.items()
+                                  if m in STORES and mode is ABS)
 
 
 ENCODINGS: dict[str, Encoding] = {}
@@ -218,6 +230,13 @@ class _Stream:
         pc = first
         for i in range(CHUNK):
             local.append(pc)
+            if self.prof.selfmod_rate and rng.random() < self.prof.selfmod_rate:
+                image[pc] = rng.choice(enc.code_stores)
+                image[pc + 1], image[pc + 2] = 0, 0  # aimed on first execution
+                self.pending_stores.add(pc)
+                self.size[pc] = 3
+                pc += 3
+                continue
             roll = rng.random()
             if roll < 0.12:
                 image[pc] = rng.choice(enc.branches)
@@ -271,7 +290,7 @@ class _Stream:
                  if store_pc + 3 < s < self.end and s in self.contained
                  and s not in executed and s not in self.pending_stores]
         rng.shuffle(ahead)
-        if rng.random() < OPCODE_HIT:
+        if rng.random() < self.prof.opcode_hit:
             for s in ahead:
                 result = _rmw_result(mnemonic, m, m.mem.read(s))
                 if (result in self.enc.safe_results and result != m.mem.read(s)
@@ -493,6 +512,8 @@ def make_item(rng: random.Random, rung: int, index: int,
         if not t.ok:
             continue
         if t.self_mod_executed < min_self_mod:
+            continue
+        if t.self_mod_executed < prof.min_rewritten * rung:
             continue
         if len(t.snapshots[-1].memory) < min_changed:
             continue
