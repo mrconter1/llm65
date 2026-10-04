@@ -27,7 +27,7 @@ As of 2026-10-04; small samples, details in the [Results log](#results-log).
 |---|---|---|
 | Single step | execute one instruction, harness holds the state | ~100%: Opus 5 228/228 (old machine), Gemini 3.6 Flash 98.8%, GPT Astra 152/152 |
 | Whole program, loops | run a loop program to the end in one answer | GPT Astra 30/30, up to 1,531 steps, self-modifying loops included |
-| Chaos | execute random self-modifying code, give the exact state at step X | GPT Astra 7/8 up to 250 steps, 2/3 at 500 |
+| Chaos | execute random self-modifying code, give the exact state at step X | GPT Astra 5/6 at 50-250 steps, 2/3 at 500 |
 | Chaos, scrambled ISA | the same with every opcode and mnemonic replaced | GPT Astra 7/8 up to 250 steps |
 | No scratchpad | answer without hidden reasoning | not testable on GPT Astra (reasoning is mandatory) |
 
