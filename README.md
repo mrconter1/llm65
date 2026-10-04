@@ -19,6 +19,24 @@ permuted variant keeps the semantics but scrambles the opcode bytes and
 mnemonics, forcing the model to actually read the table. **The accuracy gap
 between the two is the memorisation measurement.**
 
+## Results at a glance
+
+As of 2026-10-04; small samples, details in the [Results log](#results-log).
+
+| test | what the model must do | best result so far |
+|---|---|---|
+| Single step | execute one instruction, harness holds the state | ~100%: Opus 5 228/228 (old machine), Gemini 3.6 Flash 98.8%, GPT Astra 152/152 |
+| Whole program, loops | run a loop program to the end in one answer | GPT Astra 30/30, up to 1,531 steps, self-modifying loops included |
+| Chaos | execute random self-modifying code, give the exact state at step X | GPT Astra 7/8 up to 250 steps, 2/3 at 500 |
+| Chaos, scrambled ISA | the same with every opcode and mnemonic replaced | GPT Astra 7/8 up to 250 steps |
+| No scratchpad | answer without hidden reasoning | not testable on GPT Astra (reasoning is mandatory) |
+
+The short version: single instructions are solved. Any program with a loop
+is solved by understanding it rather than by executing it, at a few tokens
+per step. Executing code that cannot be understood (chaos mode) is where a
+strong model starts to slip, at a few hundred steps, and taking away the
+memorised 6502 encoding makes no visible difference.
+
 ## The loop
 
 One instruction, one API call, one fresh session.
