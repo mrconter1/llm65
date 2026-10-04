@@ -99,20 +99,26 @@ class ClaudeBackend:
     """
 
     def __init__(self, spec: str, model: str = "claude-opus-5",
-                 effort: str | None = None):
+                 effort: str | None = None, task: str = TASK,
+                 schema=StepDelta, max_tokens: int = 16000,
+                 timeout: float = 180.0):
         import anthropic
 
         self._anthropic = anthropic
         # a step is normally seconds; the SDK default of 10 minutes per
         # attempt turns one hung request into a half-hour silent stall.
         # 180s still leaves room for a genuinely long think, and a timeout
-        # surfaces as a format-failure retry instead of a hang.
-        self._client = anthropic.Anthropic(timeout=180.0, max_retries=2)
+        # surfaces as a format-failure retry instead of a hang. Whole-program
+        # mode passes a longer one: there the model executes everything in
+        # one answer.
+        self._client = anthropic.Anthropic(timeout=timeout, max_retries=2)
         self._system = [{
             "type": "text",
-            "text": spec + TASK,
+            "text": spec + task,
             "cache_control": {"type": "ephemeral"},
         }]
+        self._schema = schema
+        self._max_tokens = max_tokens
         self.model = model
         self.effort = effort
         self.name = model if effort is None else f"{model}-{effort}"
@@ -126,10 +132,10 @@ class ClaudeBackend:
         try:
             response = self._client.messages.parse(
                 model=self.model,
-                max_tokens=16000,
+                max_tokens=self._max_tokens,
                 system=self._system,
                 messages=[{"role": "user", "content": payload}],
-                output_format=StepDelta,
+                output_format=self._schema,
                 **kwargs,
             )
         except self._anthropic.APIError as error:
@@ -196,24 +202,28 @@ class OpenRouterBackend:
     the per-step cache_read numbers before committing to a long run.
     """
 
-    def __init__(self, spec: str, model: str, effort: str | None = None):
+    def __init__(self, spec: str, model: str, effort: str | None = None,
+                 task: str = TASK, schema=StepDelta, max_tokens: int = 16000,
+                 timeout: float = 180.0):
         import httpx
 
         key = os.environ.get("OPENROUTER_API_KEY")
         if not key:
             raise SystemExit("OPENROUTER_API_KEY is not set - add it to .env")
+        self._schema = schema
+        self._max_tokens = max_tokens
         self._client = httpx.Client(
-            timeout=180.0,
+            timeout=timeout,
             headers={"Authorization": f"Bearer {key}",
                      "HTTP-Referer": "https://github.com/llm65",
                      "X-Title": "llm65"})
         self._httpx = httpx
 
         if model.startswith("anthropic/"):
-            system: object = [{"type": "text", "text": spec + TASK,
+            system: object = [{"type": "text", "text": spec + task,
                                "cache_control": {"type": "ephemeral"}}]
         else:
-            system = spec + TASK
+            system = spec + task
         self._system = system
 
         self.model = model
@@ -225,12 +235,12 @@ class OpenRouterBackend:
         payload = json.dumps(state_payload(machine), indent=1)
         body = {
             "model": self.model,
-            "max_tokens": 16000,
+            "max_tokens": self._max_tokens,
             "messages": [{"role": "system", "content": self._system},
                          {"role": "user", "content": payload}],
             "response_format": {"type": "json_schema", "json_schema": {
-                "name": "step_delta", "strict": True,
-                "schema": strict_schema(StepDelta)}},
+                "name": self._schema.__name__.lower(), "strict": True,
+                "schema": strict_schema(self._schema)}},
             "provider": {"require_parameters": True},
             "usage": {"include": True},
         }
@@ -277,7 +287,7 @@ class OpenRouterBackend:
             text = text.strip("`")
             text = text[text.index("{"):text.rindex("}") + 1]
         try:
-            delta = StepDelta.model_validate_json(text)
+            delta = self._schema.model_validate_json(text)
         except Exception as error:
             return StepResult(delta=None, raw=text[:500],
                               error=f"unparseable: {str(error)[:200]}",
