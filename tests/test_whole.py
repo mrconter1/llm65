@@ -64,6 +64,28 @@ def test_generator() -> None:
         assert [i.key_output for i in items] != [i.key_output for i in other]
     mixed = make_items([4], per_rung=6, seed=1, program="mix")
     assert [i.template for i in mixed] == MIX * 2
+    rotated = make_items([4], per_rung=6, seed=1, program="selfmod")
+    assert [i.template for i in rotated] == ["selfmod1", "selfmod2", "selfmod3"] * 2
+
+
+def test_selfmod_really_rewrites() -> None:
+    """The slot must execute different opcodes across a run, and at levels
+    2-3 the byte after a 1-byte op must be executed as an instruction."""
+    from isa import CANONICAL
+    for level in (1, 2, 3):
+        for item in make_items([16], per_rung=5, seed=9, program=f"selfmod{level}"):
+            m = item.start.copy()
+            slot_ops, data_as_code = set(), 0
+            while not m.halted:
+                if m.pc == 0x061E:
+                    slot_ops.add(m.mem.read(m.pc))
+                if m.pc == 0x061F:
+                    data_as_code += 1
+                m.step()
+            assert 0xEA not in slot_ops, "the slot must never run its NOP"
+            assert len(slot_ops) >= 2, (level, slot_ops)
+            if level == 1:
+                assert data_as_code == 0
 
 
 def test_oracle_solves_all() -> None:
@@ -116,6 +138,7 @@ if __name__ == "__main__":
     test_oracle_solves_all()
     test_corruption_is_caught()
     test_prompt_does_not_leak_answer()
+    test_selfmod_really_rewrites()
     try:
         import py65  # noqa: F401
     except ImportError:

@@ -21,6 +21,8 @@ Templates, from easy to hard to shortcut (see TEMPLATES):
   stack  JSR per byte, results piled on the stack, printed back reversed
   chase  pointer chasing through a random 32-node table in memory
   mix    carry, stack and chase in rotation (the default)
+  selfmod1-3  the program rewrites its own loop body every iteration; see
+         the self-modifying section below. selfmod rotates the three.
 
 The emulator runs every program first, so the answer key and the exact step
 count are fixed before the model sees anything. Programs are grouped into
@@ -233,8 +235,200 @@ loop:   LDA $0400,X     ; this node's value
     return _image({CODE: code}, {NEXT: links, VALUE: values}), source
 
 
-TEMPLATES = {"cksum": cksum, "carry": carry, "stack": stack, "chase": chase}
-MIX = ["carry", "stack", "chase"]
+
+# -- self-modifying code ------------------------------------------------------
+#
+# Every iteration the program writes an instruction into its own loop body and
+# then executes it. The opcode is looked up from a random table with three
+# bits of the current value, so which instruction runs is decided by the data
+# at run time - the listing shows NOP NOP where something different executes
+# every time, and one wrong bit means a different instruction from there on.
+#
+#   selfmod1  one slot; the table holds 2-byte immediate ops only
+#   selfmod2  one slot; the table mixes in 1-byte accumulator ops, so the
+#             byte written as the "operand" is then EXECUTED as the next
+#             instruction - data doubling as code, instruction length decided
+#             at run time
+#   selfmod3  two slots per iteration; the first slot's result picks the
+#             second slot's opcode from a second table, both variable-length
+#
+# The carry is never cleared inside the loop (DEC on a zero-page counter
+# leaves it alone), so it flows from one written instruction to the next.
+
+OPTABLE = 0x0300
+IMM_OPS = [0x69, 0xE9, 0x49, 0x09, 0x29, 0xC9]   # ADC SBC EOR ORA AND CMP #imm
+ACC_OPS = [0x2A, 0x6A, 0x0A, 0x4A]               # ROL ROR ASL LSR A
+#: Data bytes at levels 2-3. Each is harmless as an immediate operand AND as a
+#: 1-byte instruction (ROL/ROR/ASL/LSR A, CLC, SEC, NOP, DEY, INY, TYA, TAY),
+#: because after a 1-byte op the operand byte is executed. X and the zero-page
+#: counter are never touched, so the loop always terminates.
+CODE_SAFE_DATA = [0x2A, 0x6A, 0x0A, 0x4A, 0x18, 0x38, 0xEA,
+                  0x88, 0xC8, 0x98, 0xA8]
+
+
+def _optable(rng: random.Random, mixed: bool) -> list[int]:
+    if not mixed:
+        return [rng.choice(IMM_OPS) for _ in range(8)]
+    while True:
+        table = [rng.choice(IMM_OPS + ACC_OPS) for _ in range(8)]
+        one_byte = sum(op in ACC_OPS for op in table)
+        if 2 <= one_byte <= 5:       # both lengths really occur
+            return table
+
+
+def _selfmod_one_slot(rng: random.Random, n: int, mixed: bool):
+    seed = rng.randrange(256)
+    table = _optable(rng, mixed)
+    data = ([rng.choice(CODE_SAFE_DATA) for _ in range(n)] if mixed
+            else [rng.randrange(256) for _ in range(n)])
+    code = [0xA2, 0x00,              # 0600 LDX #$00
+            0xA9, n,                 # 0602 LDA #n
+            0x85, 0x11,              # 0604 STA $11       iterations left
+            0xA9, seed,              # 0606 LDA #seed
+            0x85, 0x10,              # 0608 STA $10       the running value
+            0x18,                    # 060A CLC
+            0xA5, 0x10,              # 060B loop: LDA $10
+            0x29, 0x07,              # 060D AND #$07      3 bits pick the op
+            0xA8,                    # 060F TAY
+            0xB9, 0x00, 0x03,        # 0610 LDA $0300,Y
+            0x8D, 0x1E, 0x06,        # 0613 STA slot      write the opcode
+            0xBD, 0x00, 0x02,        # 0616 LDA $0200,X
+            0x8D, 0x1F, 0x06,        # 0619 STA slot+1    and the next byte
+            0xA5, 0x10,              # 061C LDA $10
+            0xEA, 0xEA,              # 061E slot: NOP NOP (rewritten)
+            0x85, 0x10,              # 0620 STA $10
+            0x8D, 0x01, 0xF0,        # 0622 STA $F001
+            0xE8,                    # 0625 INX
+            0xC6, 0x11,              # 0626 DEC $11
+            0xD0, 0xE1,              # 0628 BNE loop (-31)
+            0x00]                    # 062A BRK
+    ops = " ".join(f"{b:02X}" for b in table)
+    source = f"""\
+        LDX #$00
+        LDA #${n:02X}
+        STA $11         ; iterations left
+        LDA #${seed:02X}
+        STA $10         ; the running value
+        CLC
+loop:   LDA $10
+        AND #$07        ; 3 bits of the value pick an opcode
+        TAY
+        LDA $0300,Y
+        STA slot        ; write it into the code below
+        LDA $0200,X
+        STA slot+1      ; and the byte after it
+        LDA $10
+slot:   NOP             ; rewritten every iteration
+        NOP
+        STA $10
+        STA $F001
+        INX
+        DEC $11
+        BNE loop
+        BRK
+        ; $0300: opcode table {ops}; $0200: data"""
+    return _image({CODE: code}, {OPTABLE: table, DATA: data}), source
+
+
+def selfmod1(rng: random.Random, n: int):
+    """One rewritten slot, 2-byte immediate ops: the instruction executed
+    each iteration is chosen by the data."""
+    return _selfmod_one_slot(rng, n, mixed=False)
+
+
+def selfmod2(rng: random.Random, n: int):
+    """As selfmod1, but 1-byte ops in the table make the next byte execute
+    as an instruction: length and meaning of the code decided at run time."""
+    return _selfmod_one_slot(rng, n, mixed=True)
+
+
+DATA2 = 0x0280
+
+
+def selfmod3(rng: random.Random, n: int):
+    """Two rewritten slots per iteration, the second's opcode picked by the
+    first's result from a second table; both variable-length."""
+    seed = rng.randrange(256)
+    table1, table2 = _optable(rng, True), _optable(rng, True)
+    data1 = [rng.choice(CODE_SAFE_DATA) for _ in range(n)]
+    data2 = [rng.choice(CODE_SAFE_DATA) for _ in range(n)]
+    code = [0xA2, 0x00,              # 0600 LDX #$00
+            0xA9, n,                 # 0602 LDA #n
+            0x85, 0x11,              # 0604 STA $11
+            0xA9, seed,              # 0606 LDA #seed
+            0x85, 0x10,              # 0608 STA $10
+            0x18,                    # 060A CLC
+            0xA5, 0x10,              # 060B loop: LDA $10
+            0x29, 0x07,              # 060D AND #$07
+            0xA8,                    # 060F TAY
+            0xB9, 0x00, 0x03,        # 0610 LDA $0300,Y   table 1
+            0x8D, 0x1E, 0x06,        # 0613 STA slot1
+            0xBD, 0x00, 0x02,        # 0616 LDA $0200,X
+            0x8D, 0x1F, 0x06,        # 0619 STA slot1+1
+            0xA5, 0x10,              # 061C LDA $10
+            0xEA, 0xEA,              # 061E slot1: NOP NOP (rewritten)
+            0x85, 0x10,              # 0620 STA $10
+            0x29, 0x07,              # 0622 AND #$07      slot1's result...
+            0xA8,                    # 0624 TAY
+            0xB9, 0x08, 0x03,        # 0625 LDA $0308,Y   ...picks from table 2
+            0x8D, 0x33, 0x06,        # 0628 STA slot2
+            0xBD, 0x80, 0x02,        # 062B LDA $0280,X
+            0x8D, 0x34, 0x06,        # 062E STA slot2+1
+            0xA5, 0x10,              # 0631 LDA $10
+            0xEA, 0xEA,              # 0633 slot2: NOP NOP (rewritten)
+            0x85, 0x10,              # 0635 STA $10
+            0x8D, 0x01, 0xF0,        # 0637 STA $F001
+            0xE8,                    # 063A INX
+            0xC6, 0x11,              # 063B DEC $11
+            0xD0, 0xCC,              # 063D BNE loop (-52)
+            0x00]                    # 063F BRK
+    ops1 = " ".join(f"{b:02X}" for b in table1)
+    ops2 = " ".join(f"{b:02X}" for b in table2)
+    source = f"""\
+        LDX #$00
+        LDA #${n:02X}
+        STA $11
+        LDA #${seed:02X}
+        STA $10
+        CLC
+loop:   LDA $10
+        AND #$07
+        TAY
+        LDA $0300,Y     ; table 1
+        STA slot1
+        LDA $0200,X
+        STA slot1+1
+        LDA $10
+slot1:  NOP             ; rewritten every iteration
+        NOP
+        STA $10
+        AND #$07        ; slot1's result picks slot2's opcode
+        TAY
+        LDA $0308,Y     ; table 2
+        STA slot2
+        LDA $0280,X
+        STA slot2+1
+        LDA $10
+slot2:  NOP             ; rewritten every iteration
+        NOP
+        STA $10
+        STA $F001
+        INX
+        DEC $11
+        BNE loop
+        BRK
+        ; $0300: table 1 {ops1}; $0308: table 2 {ops2}
+        ; $0200: data 1; $0280: data 2"""
+    return _image({CODE: code}, {OPTABLE: table1 + table2,
+                                 DATA: data1, DATA2: data2}), source
+
+
+TEMPLATES = {"cksum": cksum, "carry": carry, "stack": stack, "chase": chase,
+             "selfmod1": selfmod1, "selfmod2": selfmod2, "selfmod3": selfmod3}
+#: --program values that rotate through several templates
+GROUPS = {"mix": ["carry", "stack", "chase"],
+          "selfmod": ["selfmod1", "selfmod2", "selfmod3"]}
+MIX = GROUPS["mix"]
 
 
 @dataclass
@@ -254,8 +448,8 @@ class Item:
 def make_item(rng: random.Random, template: str, rung: int, index: int) -> Item:
     """Generate one program and run it in the emulator for the answer key.
 
-    Degenerate outputs (one value repeated) would be guessable and are
-    regenerated.
+    Degenerate outputs (a few values repeated, as when an AND-heavy opcode
+    table pins the value) would be guessable and are regenerated.
     """
     while True:
         image, source = TEMPLATES[template](rng, rung)
@@ -264,7 +458,7 @@ def make_item(rng: random.Random, template: str, rung: int, index: int) -> Item:
         steps = m.run(max_steps=100_000)
         assert m.halted, f"{template} n={rung} did not halt"
         output = list(m.mem.output)
-        if len(set(output)) >= min(len(output), 2):
+        if len(set(output)) >= min(len(output), max(2, len(output) // 4)):
             break
     return Item(id=f"{template}-{rung}-{index}", template=template, rung=rung,
                 source=source, start=start, key_output=output,
@@ -277,7 +471,8 @@ def make_items(rungs: list[int], per_rung: int, seed: int,
     items = []
     for rung in rungs:
         for i in range(per_rung):
-            template = MIX[i % len(MIX)] if program == "mix" else program
+            group = GROUPS.get(program)
+            template = group[i % len(group)] if group else program
             items.append(make_item(rng, template, rung, i))
     return items
 
@@ -534,8 +729,9 @@ def main() -> int:
     parser.add_argument("--effort", default=None,
                         choices=["low", "medium", "high", "xhigh", "max"])
     parser.add_argument("--program", default="mix",
-                        choices=["mix", *TEMPLATES],
-                        help="template; mix rotates carry, stack and chase")
+                        choices=[*GROUPS, *TEMPLATES],
+                        help="template; mix rotates carry, stack and chase; "
+                             "selfmod rotates selfmod1-3")
     parser.add_argument("--rungs", default="2,4,8,16",
                         help="iterations per program (the length knob)")
     parser.add_argument("--per-rung", type=int, default=3)

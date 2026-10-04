@@ -222,6 +222,21 @@ programs per length:
 | `stack` | `JSR` per byte, results piled on the stack, printed back reversed | 125 / 485 |
 | `chase` | pointer chasing through a random 32-node table | 60 / 228 |
 | `mix` | `carry`, `stack` and `chase` in rotation (the default) | |
+| `selfmod1` | writes a data-chosen opcode into its own loop and runs it | 119 / 455 |
+| `selfmod2` | as 1, plus 1-byte ops: the next byte then *executes*, so length and meaning are decided at run time | 124 / 482 |
+| `selfmod3` | two rewritten slots per iteration, the first's result picks the second's opcode | 203 / 788 |
+| `selfmod` | `selfmod1-3` in rotation | |
+
+The listing of a `selfmod` program shows `NOP NOP` where a different,
+data-chosen instruction runs every iteration, so it cannot be understood by
+reading, only by executing; one wrong bit selects a different instruction and
+the error compounds. Two dials: `--program selfmod1|2|3` for how nasty the
+self-modification is, `--rungs` for how many iterations:
+
+```bash
+python -m runner.whole --program selfmod1 --rungs 2,4,8      # gentle start
+python -m runner.whole --program selfmod --rungs 8,16,32,64  # all levels, up to ~1,500 steps
+```
 
 All templates are hand-assembled and run in lockstep against py65 by
 `tests/test_whole.py`. `report.json` has the share solved per rung and per
