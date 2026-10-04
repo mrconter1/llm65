@@ -82,6 +82,15 @@ class Profile:
                   an operand
     min_rewritten filter: at least this share of the X executed instructions
                   must have had their opcode or operand rewritten first
+    long_range    share of plain zp/abs reads aimed at a byte last written at
+                  least long_gap steps earlier, so old values keep mattering
+    fold_bias     share of ordinary instruction slots drawn from the ops that
+                  fold a value into the running state (ADC, SBC, EOR, ROL,
+                  ROR) instead of overwriting it, so information survives
+    max_dead      filter: of dead_samples writes from the first half of the
+                  run, at most this share may be "dead" - flipping a bit of
+                  the written byte right after the write changes nothing in
+                  the final state beyond that byte. None: no check
     """
 
     name: str = "normal"
@@ -90,6 +99,11 @@ class Profile:
     selfmod_rate: float = 0.0
     opcode_hit: float = 0.40
     min_rewritten: float = 0.0
+    long_range: float = 0.0
+    long_gap: int = 50
+    fold_bias: float = 0.0
+    max_dead: float | None = None
+    dead_samples: int = 12
 
     @property
     def pointers(self) -> int:
@@ -160,6 +174,8 @@ class Encoding:
         self.safe_results = {b for b in self.pool if table[b][1] in CONTAINED}
         self.code_stores = sorted(b for b, (m, mode) in table.items()
                                   if m in STORES and mode is ABS)
+        self.fold_ops = sorted(b for b in self.pool
+                               if table[b][0] in ("ADC", "SBC", "EOR", "ROL", "ROR"))
 
 
 ENCODINGS: dict[str, Encoding] = {}
@@ -218,6 +234,24 @@ class _Stream:
         self.size: dict[int, int] = {}       # start -> length
         self.contained: set[int] = set()     # starts safe to rewrite
         self.pending_stores: set[int] = set()
+        self.history: dict[int, int] = {}    # data addr -> step last written
+        self.unread: set[int] = set()        # written, not read since
+        self.now = 0                         # steps executed so far
+
+    def long_ago(self, mode) -> int | None:
+        """A byte written at least long_gap steps ago that this mode can reach
+        without an index - preferably one nothing has read since, so the read
+        picks up a write that would otherwise die - or None."""
+        cutoff = self.now - self.prof.long_gap
+        reach = (lambda a: a < self.prof.scratch) if mode is ZP else (lambda a: True)
+        old = [a for a, t in self.history.items() if t <= cutoff and reach(a)]
+        fresh = [a for a in old if a in self.unread]
+        pool = fresh or old
+        if not pool:
+            return None
+        choice = self.rng.choice(sorted(pool))
+        self.unread.discard(choice)          # claimed: later reads look elsewhere
+        return choice
 
     def extend(self) -> tuple[int, int]:
         """Lay down one chunk. Branches and JMPs only go forward inside the
@@ -251,11 +285,21 @@ class _Stream:
                 pending.append((pc + 1, i + rng.randrange(2, 10), True))
                 size = 3
             else:
-                opcode = rng.choice(enc.pool)
+                if self.prof.fold_bias and rng.random() < self.prof.fold_bias:
+                    opcode = rng.choice(enc.fold_ops)
+                else:
+                    opcode = rng.choice(enc.pool)
                 mnemonic, mode = enc.isa.table[opcode]
                 image[pc] = opcode
                 operand = _operand(rng, mode, mnemonic, max(CODE + 1, pc),
                                    self.prof)
+                if (self.prof.long_range and operand is not SELF_MOD
+                        and mnemonic not in STORES and mode in (ZP, ABS)
+                        and rng.random() < self.prof.long_range):
+                    old = self.long_ago(mode)
+                    if old is not None:
+                        operand = ([old] if mode is ZP
+                                   else [old & 0xFF, old >> 8])
                 if operand is SELF_MOD:
                     self.pending_stores.add(pc)
                     operand = [0, 0]
@@ -332,7 +376,7 @@ def generate(rng: random.Random, steps: int, isa: ISA = CANONICAL,
     image = _data_image(rng, prof)
     stream = _Stream(rng, image, encoding(isa), prof)
     stream.extend()                          # first chunk, before the copy
-    m = Machine(Memory(dict(image)))
+    m = Machine(_History(dict(image), stream))
     executed: set[int] = set()
 
     def sync(first: int, last: int) -> None:
@@ -360,6 +404,7 @@ def generate(rng: random.Random, steps: int, isa: ISA = CANONICAL,
         except UnknownOpcode:
             return None
         executed.add(pc)
+        stream.now += 1
         m.step(isa)
         if m.halted:
             return None
@@ -370,17 +415,44 @@ def generate(rng: random.Random, steps: int, isa: ISA = CANONICAL,
 
 
 class _Watched(Memory):
-    """Memory that remembers which code bytes have been rewritten."""
+    """Memory that remembers which code bytes have been rewritten, and logs
+    every data write with the step it happened in."""
 
     def __init__(self, data):
         super().__init__(data)
         self.rewritten: set[int] = set()
+        self.writes: list[tuple[int, int]] = []    # (step, addr), data only
+        self.step = 0
 
     def write(self, addr: int, value: int) -> None:
         addr &= 0xFFFF
-        if CODE <= addr < CODE_LIMIT and self.read(addr) != (value & 0xFF):
-            self.rewritten.add(addr)
+        if CODE <= addr < CODE_LIMIT:
+            if self.read(addr) != (value & 0xFF):
+                self.rewritten.add(addr)
+        else:
+            self.writes.append((self.step, addr))
         super().write(addr, value)
+
+
+class _History(Memory):
+    """The generator's live memory: tells the stream when data was written."""
+
+    def __init__(self, data, stream):
+        super().__init__(data)
+        self._stream = stream
+
+    def write(self, addr: int, value: int) -> None:
+        addr &= 0xFFFF
+        if not CODE <= addr < CODE_LIMIT:
+            self._stream.history[addr] = self._stream.now
+            self._stream.unread.add(addr)
+        super().write(addr, value)
+
+    def read(self, addr: int) -> int:
+        addr &= 0xFFFF
+        if addr in self._stream.unread and not CODE <= addr < CODE_LIMIT:
+            self._stream.unread.discard(addr)
+        return super().read(addr)
 
 
 def changed_bytes(start: dict[int, int], m: Machine) -> dict[int, int]:
@@ -418,6 +490,7 @@ class Trial:
     snapshots: list[Snapshot] | None = None
     self_mod_executed: int = 0
     max_visits: int = 0
+    writes: list | None = None
 
 
 def trial(image: dict[int, int], checkpoints: list[int],
@@ -448,12 +521,13 @@ def trial(image: dict[int, int], checkpoints: list[int],
             return Trial(False, "unknown opcode")
         if any(a in mem.rewritten for a in range(pc, pc + 1 + mode.operand_bytes)):
             self_mod += 1
+        mem.step = step
         m.step(isa)
         if step in wanted:
             snapshots.append(Snapshot(step, m.state(), changed_bytes(image, m),
                                       pc, text))
     return Trial(True, snapshots=snapshots, self_mod_executed=self_mod,
-                 max_visits=max(visits.values(), default=0))
+                 max_visits=max(visits.values(), default=0), writes=mem.writes)
 
 
 def _sensitive(image: dict[int, int], checkpoints: list[int],
@@ -480,6 +554,33 @@ def _sensitive(image: dict[int, int], checkpoints: list[int],
         if (end.cpu, end.memory) != (final.cpu, final.memory):
             changed += 1
     return changed >= 2
+
+
+def _dead_share(image: dict[int, int], checkpoints: list[int], t: Trial,
+                rng: random.Random, isa: ISA, prof: Profile) -> float:
+    """Share of sampled first-half writes whose corruption stays local: flip
+    one bit of the written byte right after the write, run to X, and see
+    whether anything but that byte ends up different."""
+    final = t.snapshots[-1]
+    half = max(checkpoints) // 2
+    candidates = sorted({(step, addr) for step, addr in t.writes if step <= half})
+    if not candidates:
+        return 1.0
+    sample = rng.sample(candidates, min(prof.dead_samples, len(candidates)))
+    dead = 0
+    for step, addr in sample:
+        bit = 1 << rng.randrange(8)
+        def flip(m, addr=addr, bit=bit):
+            m.mem.write(addr, m.mem.read(addr) ^ bit)
+        u = trial(image, checkpoints, flip_at=step + 1, flip=flip, isa=isa)
+        if not u.ok:
+            continue                     # crashed: it certainly propagated
+        end = u.snapshots[-1]
+        others = {a: v for a, v in end.memory.items() if a != addr}
+        final_others = {a: v for a, v in final.memory.items() if a != addr}
+        if end.cpu == final.cpu and others == final_others:
+            dead += 1
+    return dead / len(sample)
 
 
 @dataclass
@@ -518,6 +619,9 @@ def make_item(rng: random.Random, rung: int, index: int,
         if len(t.snapshots[-1].memory) < min_changed:
             continue
         if not _sensitive(image, checkpoints, t.snapshots[-1], rng, isa, prof):
+            continue
+        if prof.max_dead is not None and \
+                _dead_share(image, checkpoints, t, rng, isa, prof) > prof.max_dead:
             continue
         return Item(id=f"chaos-{rung}-{index}", rung=rung,
                     checkpoints=checkpoints, image=image,
