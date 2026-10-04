@@ -27,7 +27,7 @@ As of 2026-10-04; small samples, details in the [Results log](#results-log).
 |---|---|---|
 | Single step | execute one instruction, harness holds the state | ~100%: Opus 5 228/228 (old machine), Gemini 3.6 Flash 98.8%, GPT Astra 152/152 |
 | Whole program, loops | run a loop program to the end in one answer | GPT Astra 30/30, up to 1,531 steps, self-modifying loops included |
-| Chaos | execute random self-modifying code, give the exact state at step X | GPT Astra 5/6 at 50-250 steps, 2/3 at 500; Gemini 3.6 Flash 0/4 on the same 50- and 100-step programs Astra solved |
+| Chaos | execute random self-modifying code, give the exact state at step X | on the same six programs (50-250 steps): Claude Opus 5.5 6/6 ($1.59), GPT Astra 5/6 ($3.23), Gemini 3.6 Flash 0/4 at 50-100; Astra 2/3 at 500 |
 | Chaos, scrambled ISA | the same with every opcode and mnemonic replaced | GPT Astra 7/8 up to 250 steps |
 | No scratchpad | answer without hidden reasoning | not testable on GPT Astra (reasoning is mandatory) |
 
@@ -381,17 +381,28 @@ The failures, as far as the logs show:
 programs, so other models can be given exactly the ones Astra had (answer
 keys checked identical):
 
-| program | GPT Astra (high) | Gemini 3.6 Flash (high) |
-|---|---|---|
-| chaos-50-0 | solved, 3,929 output tokens, $0.22 | 2/9 bytes, CPU wrong, already wrong at step 25; 27,137 tokens, $0.11 |
-| chaos-50-1 | solved, 5,634 tokens, $0.34 | 12/16 bytes, CPU wrong, right at 25; 24,533 tokens, $0.10 |
-| chaos-100-0 | solved, 7,943 tokens, $0.43 | 15/20 bytes, CPU wrong, wrong at 50; 34,045 tokens, $0.13 |
-| chaos-100-1 | solved, 8,677 tokens, $0.46 | 19/19 bytes and step count right, only the V flag wrong; 31,603 tokens, $0.12 |
+| program | GPT Astra (high) | Claude Opus 5.5 (high) | Gemini 3.6 Flash (high) |
+|---|---|---|---|
+| chaos-50-0 | solved; 3,929 tok, $0.22, 60 s | solved; 4,517 tok, $0.12, 41 s | 2/9 bytes, CPU wrong, already wrong at step 25; 27,137 tok, $0.11 |
+| chaos-50-1 | solved; 5,634 tok, $0.34, 79 s | solved; 4,541 tok, $0.12, 41 s | 12/16 bytes, CPU wrong, right at 25; 24,533 tok, $0.10 |
+| chaos-100-0 | solved; 7,943 tok, $0.43, 115 s | solved; 7,337 tok, $0.16, 58 s | 15/20 bytes, CPU wrong, wrong at 50; 34,045 tok, $0.13 |
+| chaos-100-1 | solved; 8,677 tok, $0.46, 115 s | solved on the 2nd request (1st refused); 10,248 tok, $0.23, 95 s | 19/19 bytes and step count right, only the V flag wrong; 31,603 tok, $0.12 |
+| chaos-250-0 | **wrong** (see above); 18,107 tok, $0.95 | solved on the 3rd request (2 refused); 27,529 tok, $0.60, 236 s | not run |
+| chaos-250-1 | solved; 15,790 tok, $0.83 | solved; 17,408 tok, $0.36, 133 s | not run |
+| **total** | **5/6, $3.23** | **6/6, $1.59** | **0/4, $0.46** |
 
-Astra 4/4, Gemini 0/4, with Gemini spending 4-7 times the tokens. Gemini is
-cheaper per program but never right, so per correct answer Astra is far
-cheaper. On single steps the two were close (Gemini 98.8%, Astra 100% on
-fewer steps); sustained execution is what separates them.
+Tokens are output tokens including reasoning; Opus's include the refused
+attempts' usage. Opus refused three of its eight requests outright
+(`stop_reason` refusal, nothing else in the answer) and answered the same
+prompt on retry; neither Astra nor Gemini refused anything in any chaos run.
+The harness retries up to three times, so a model that refused three times
+in a row would score that program unanswered.
+
+Opus 5.5 solved the one program Astra missed, at half Astra's total cost and
+mostly faster; Astra and Opus used similar token counts, Gemini 4-7 times
+more for no correct answer. On single steps Astra and Gemini were close
+(Gemini 98.8%, Astra 100% on fewer steps); sustained execution is what
+separates models.
 
 **Scrambled vs canonical.** In variant 1 Astra solved 4/4 at 100 steps and
 3/4 at 250, against 2/2 and 1/2 in the canonical runs, at the same time per
