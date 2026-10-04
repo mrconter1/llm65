@@ -392,7 +392,7 @@ keys checked identical):
 | **total** | **5/6, $3.23** | **6/6, $1.59** | **0/4, $0.46** |
 
 Tokens are output tokens including reasoning; Opus's include the refused
-attempts' usage. Opus refused three of its eight requests outright
+attempts' usage. Opus refused three of its nine requests outright
 (`stop_reason` refusal, nothing else in the answer) and answered the same
 prompt on retry; neither Astra nor Gemini refused anything in any chaos run.
 The harness retries up to three times, so a model that refused three times
@@ -458,7 +458,7 @@ OpenRouter, with the printed reasoning tokens confirming zero.
   same class, and 500 steps is the edge for both. Most misses at 500 are one
   or two bytes from exact. Telling Opus and Astra apart needs 10+ programs
   each around 500 steps.
-- Opus 5.5 refused 4 of its 15 chaos requests outright and answered the same
+- Opus 5.5 refused 4 of its 16 chaos requests outright and answered the same
   prompt on retry; Astra and Gemini refused none. Its scores rely on the
   harness retrying.
 
