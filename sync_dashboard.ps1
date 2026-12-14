@@ -1,9 +1,21 @@
-# Pulls gptD training metrics from the Vast box and rebuilds the dashboard.
-# Run in any terminal and leave it open:  .\sync_dashboard.ps1
+# Pulls training metrics from the remote training box and rebuilds the dashboard.
+# Run in any terminal and leave it open:
+#   .\sync_dashboard.ps1 -RemoteHost root@<ip> -Port <ssh port>
+# or set LLM65_SYNC_HOST and LLM65_SYNC_PORT once and run .\sync_dashboard.ps1
 # Stop with Ctrl+C. The dashboard page (runs\index.html) auto-reloads itself.
 
-$remote = "root@180.189.55.43"
-$port = 21277
+param(
+    [string]$RemoteHost = $env:LLM65_SYNC_HOST,   # user@host of the training box
+    [string]$Port = $env:LLM65_SYNC_PORT          # its SSH port
+)
+
+if (-not $RemoteHost -or -not $Port) {
+    Write-Error ("No training box given. Pass -RemoteHost user@host and -Port <ssh port>, " +
+        "or set the environment variables LLM65_SYNC_HOST and LLM65_SYNC_PORT.")
+    exit 1
+}
+$remote = $RemoteHost
+$port = $Port
 $run = "gptH-fulladdr"   # the run currently training
 
 Set-Location $PSScriptRoot
