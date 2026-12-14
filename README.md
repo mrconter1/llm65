@@ -2,6 +2,9 @@
 
 *Fetch, decode, prompt.*
 
+A language model plays the CPU of a small 6502-style computer, and a reference
+emulator grades every step it takes.
+
 An LLM as the CPU. A markdown spec defines a machine, `cpu.json` and
 `memory.json` hold its state, and the model is asked to execute **exactly one
 instruction** and return the new state. The harness writes that back and calls
@@ -21,7 +24,8 @@ between the two is the memorisation measurement.**
 
 ## Results at a glance
 
-As of 2026-10-04; small samples, details in the [Results log](#results-log).
+Measured 2026-08-06 to 2026-10-04; small samples, details in the
+[Results log](#results-log).
 
 | test | what the model must do | best result so far |
 |---|---|---|
@@ -99,6 +103,8 @@ programs/    benchmark programs, with expectations
 runner/      the AI loop: backends, free-run driver, shadow judge, server
 viewer/      trace viewer + Pyodide playground (static, no build chain)
 tests/       machine tests + differential tests against py65
+training/    side experiment: a small transformer trained only to execute
+runs/        metrics and manifests of those training runs (no weights)
 ```
 
 `isa/` depends on nothing. `emulator/` and `spec/` both read it and never each
@@ -115,7 +121,13 @@ python -m spec.render > spec.md          # the prompt prefix
 python -m runner vector --backend oracle # harness self-test, no API calls
 python -m runner vector                  # the real thing (needs ANTHROPIC_API_KEY)
 python -m runner sum5 --effort low       # tune the model's reasoning depth
+python -m runner suite --backend openrouter --model openai/gpt-6-astra   # any OpenRouter model
+python -m runner all --trace --concurrency 16   # golden-trace exam: every step asked independently
 ```
+
+API keys are read from a `.env` file in the repo root (`ANTHROPIC_API_KEY`
+for the default Claude backend, `OPENROUTER_API_KEY` for `--backend
+openrouter`); `.env.example` shows the format.
 
 Each run writes `results/<stamp>-<program>-<backend>/steps.jsonl` and
 `report.json`. The `oracle` backend is the emulator wearing the model's
@@ -318,8 +330,9 @@ comparison is canonical vs variant at the same rungs and per-rung counts.
 
 ## Results log
 
-Every run below is in `results/` with its `report.json` and per-step or
-per-item log. Costs are OpenRouter's reported cost. Small samples throughout:
+Every run below wrote a `results/` folder with its `report.json` and per-step
+or per-item log. `results/` is not committed, so the tables here are the
+published record. Costs are OpenRouter's reported cost. Small samples throughout:
 read the numbers as orders of magnitude, not rates.
 
 ### 2026-08: single-step, the old 73-opcode machine
@@ -505,6 +518,10 @@ python tests/test_machine.py         # self-contained, no dependencies
 python tests/test_flags_doc.py       # flag annotations vs the machine, fuzzed
 python tests/test_delta.py           # the write-delta contract, fuzzed
 python tests/test_vs_py65.py         # differential, needs pip install -e ".[dev]"
+python tests/test_whole.py           # whole-program templates in lockstep with py65
+python tests/test_chaos.py           # chaos programs in lockstep with py65
+python tests/test_variant.py         # scrambled ISAs against their canonical twin
+python tests/test_openrouter_request.py   # the OpenRouter request body, no network
 ```
 
 The reference machine is checked against
@@ -517,3 +534,13 @@ only knows canonical 6502, so it can say nothing about a permuted variant.
 That job belongs to `tests/test_variant.py`: every variant opcode is run from
 random states against its canonical twin (registers, flags and memory must
 match), and the rendered variant spec must name no canonical mnemonic.
+
+## Side experiment: a trained executor
+
+`training/` asks the opposite question: instead of a general model reading a
+spec, how small a transformer can be trained to do nothing but execute one
+instruction? It is scored through the same harness (`--backend local
+--checkpoint ...`). The design and how to run it are in
+[training/README.md](training/README.md); the config, notes and metrics of
+each training run are in `runs/<name>/manifest.json` and `metrics.jsonl`. The
+weights are not committed.
